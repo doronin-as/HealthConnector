@@ -527,7 +527,7 @@
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="12dp"
-                            android:text="API-токен не экспортируется: резервная копия содержит только несекретные настройки."
+                            android:text="Для переноса API-ключа выберите копию с паролем. Обычный JSON сохраняет только настройки."
                             android:textSize="12sp"
                             android:alpha="0.65" />
                     </LinearLayout>

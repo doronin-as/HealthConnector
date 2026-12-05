@@ -133,7 +133,7 @@ class StreamingMainActivity : AppCompatActivity() {
 
     private val exportConfigLauncher = registerForActivityResult(
         ActivityResultContracts.CreateDocument("application/json")
-    ) { uri -> if (uri != null) exportConfig(uri) }
+    ) { uri -> if (uri != null) exportConfig(uri) else pendingBackup = null }
 
     private val importConfigLauncher = registerForActivityResult(
         ActivityResultContracts.OpenDocument()
@@ -163,7 +163,11 @@ class StreamingMainActivity : AppCompatActivity() {
 
         binding.exportConfig.setOnClickListener {
             saveSettingsFromForm()
-            exportConfigLauncher.launch("healthconnector-config.json")
+            android.app.AlertDialog.Builder(this)
+                .setTitle("Резервная копия настроек")
+                .setItems(arrayOf("С API-ключом и паролем", "Без ключа, обычный JSON")) { _, choice ->
+                    prepareBackup(choice == 0)
+                }.show()
         }
         binding.importConfig.setOnClickListener {
             importConfigLauncher.launch(arrayOf("application/json", "text/json", "text/plain"))
@@ -1237,24 +1241,60 @@ class StreamingMainActivity : AppCompatActivity() {
         return Settings(endpoint, token, days)
     }
 
+    private var pendingBackup: String? = null
+
+    private fun prepareBackup(includeKey: Boolean) {
+        val settings = saveSettingsFromForm()
+        if (runCatching { EndpointSecurity.requireHttps(settings.endpoint) }.isFailure) {
+            binding.status.text = "Сначала укажите HTTPS-адрес сервера"
+            return
+        }
+        if (includeKey && settings.token.isBlank()) {
+            binding.status.text = "Сначала введите API-ключ. В старой копии без ключа его нет."
+            return
+        }
+        lifecycleScope.launch {
+            val password = if (includeKey) backupPassword(this@StreamingMainActivity, true) ?: return@launch else null
+            val background = prefs.getBoolean(BackgroundSyncScheduler.PREF_ENABLED, true)
+            try {
+                pendingBackup = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                    val json = JSONObject().apply {
+                        put("format", "HealthConnectorConfig")
+                        put("version", 4)
+                        put("endpoint", settings.endpoint)
+                        put("days", settings.days)
+                        put("backgroundSync", background)
+                        put("tokenIncluded", includeKey)
+                        put("exportedAt", Instant.now().toString())
+                        if (includeKey) put("token", settings.token)
+                    }.toString(2)
+                    if (password == null) json else JSONObject()
+                        .put("format", BackupCipher.FORMAT)
+                        .put("data", BackupCipher.seal(json, password)).toString(2)
+                }
+                exportConfigLauncher.launch(if (includeKey) "healthconnector-protected.json" else "healthconnector-config.json")
+            } catch (_: Exception) {
+                binding.status.text = "Не удалось подготовить резервную копию"
+            } finally { password?.fill('\u0000') }
+        }
+    }
+
     private fun exportConfig(uri: Uri) {
-        runCatching {
-            val settings = saveSettingsFromForm()
-            val json = JSONObject().apply {
-                put("format", "HealthConnectorConfig")
-                put("version", 4)
-                put("endpoint", settings.endpoint)
-                put("days", settings.days)
-                put("backgroundSync", prefs.getBoolean(BackgroundSyncScheduler.PREF_ENABLED, true))
-                put("tokenIncluded", false)
-                put("exportedAt", Instant.now().toString())
-            }.toString(2)
-            contentResolver.openOutputStream(uri, "wt")?.bufferedWriter()?.use { it.write(json) }
-                ?: error("Не удалось открыть файл для записи")
-        }.onSuccess {
-            binding.status.text = "Настройки сохранены без API-токена"
-        }.onFailure {
-            binding.status.text = "Ошибка сохранения настроек: ${it.message}"
+        val data = pendingBackup
+        pendingBackup = null
+        if (data == null) {
+            binding.status.text = "Окно было перезапущено. Повторите сохранение копии."
+            return
+        }
+        lifecycleScope.launch {
+            binding.status.text = try {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    val stream = contentResolver.openOutputStream(uri, "wt") ?: error("File unavailable")
+                    stream.bufferedWriter().use { it.write(data) }
+                }
+                if (JSONObject(data).optString("format") == BackupCipher.FORMAT)
+                    "Настройки и API-ключ сохранены под паролем" else "Настройки сохранены без API-ключа"
+            } catch (_: Exception) { "Не удалось записать файл. Повторите сохранение." }
         }
     }
 
