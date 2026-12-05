@@ -1,9 +1,7 @@
 package ru.doronin.healthconnector
 
-import android.content.ContentUris
 import android.content.Context
 import android.net.Uri
-import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import kotlinx.coroutines.Dispatchers
@@ -61,14 +59,13 @@ object ConfigAutoRestore {
         val candidates = buildList {
             addAll(persistedUriCandidates(app))
             addAll(appFileCandidates(app))
-            addAll(sharedFileCandidates(app))
-            addAll(mediaStoreDownloadCandidates(app))
         }.sortedByDescending { it.modifiedAt }
 
         for (candidate in candidates) {
             val raw = runCatching { candidate.readText() }.getOrNull() ?: continue
             val parsed = runCatching { parse(raw) }.getOrNull() ?: continue
-            if (parsed.token.isNullOrBlank()) continue
+            // A file must never silently choose a new destination for health data.
+            if (parsed.token.isNullOrBlank() || parsed.endpoint != existingEndpoint) continue
             apply(app, parsed)
             return@withContext RestoreResult(
                 restored = true,
@@ -141,9 +138,7 @@ object ConfigAutoRestore {
         val days = (firstInt(json, "days", "syncDays", "historyDays") ?: 7).coerceIn(1, 30)
         val backgroundSync = firstBoolean(json, "backgroundSync", "background", "autoSync") ?: true
 
-        // Legacy/user-created configuration may contain a token. Modern exports
-        // deliberately omit it; if absent, an already configured secure token is
-        // preserved instead of being cleared.
+        // The decrypted payload and legacy user-created files may carry a token.
         val token = firstString(json, "token", "apiToken", "API_TOKEN", "api_token", "secretKey", "accessToken")
             ?.trim()
             ?.takeIf { it.isNotEmpty() }
@@ -200,15 +195,6 @@ object ConfigAutoRestore {
         return roots.flatMap { scanReadableDirectory(it, maxDepth = 3) }
     }
 
-    @Suppress("DEPRECATION")
-    private fun sharedFileCandidates(context: Context): List<Candidate> {
-        val roots = listOf(
-            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
-            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS)
-        )
-        return roots.flatMap { scanReadableDirectory(it, maxDepth = 3) }
-    }
-
     private fun scanReadableDirectory(root: File, maxDepth: Int): List<Candidate> {
         if (!root.exists() || !root.canRead() || !root.isDirectory) return emptyList()
         val result = ArrayList<Candidate>()
@@ -242,49 +228,6 @@ object ConfigAutoRestore {
         return result
     }
 
-    private fun mediaStoreDownloadCandidates(context: Context): List<Candidate> {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return emptyList()
-        val resolver = context.contentResolver
-        val collection = MediaStore.Downloads.EXTERNAL_CONTENT_URI
-        val projection = arrayOf(
-            MediaStore.Downloads._ID,
-            MediaStore.Downloads.DISPLAY_NAME,
-            MediaStore.Downloads.DATE_MODIFIED,
-            MediaStore.Downloads.SIZE
-        )
-
-        return runCatching {
-            resolver.query(
-                collection,
-                projection,
-                "${MediaStore.Downloads.DISPLAY_NAME} LIKE ?",
-                arrayOf("%.json"),
-                "${MediaStore.Downloads.DATE_MODIFIED} DESC"
-            )?.use { cursor ->
-                val idIndex = cursor.getColumnIndexOrThrow(MediaStore.Downloads._ID)
-                val nameIndex = cursor.getColumnIndexOrThrow(MediaStore.Downloads.DISPLAY_NAME)
-                val modifiedIndex = cursor.getColumnIndexOrThrow(MediaStore.Downloads.DATE_MODIFIED)
-                val sizeIndex = cursor.getColumnIndexOrThrow(MediaStore.Downloads.SIZE)
-                buildList {
-                    while (cursor.moveToNext()) {
-                        val name = cursor.getString(nameIndex).orEmpty()
-                        if (!looksLikeJsonName(name)) continue
-                        val size = cursor.getLong(sizeIndex)
-                        if (size > MAX_CONFIG_BYTES) continue
-                        val uri = ContentUris.withAppendedId(collection, cursor.getLong(idIndex))
-                        add(
-                            Candidate(
-                                label = "Downloads/$name",
-                                modifiedAt = cursor.getLong(modifiedIndex) * 1000L,
-                                readText = { readUriText(context, uri) }
-                            )
-                        )
-                    }
-                }
-            }.orEmpty()
-        }.getOrDefault(emptyList())
-    }
-
     private fun readUriText(context: Context, uri: Uri): String? = runCatching {
         context.contentResolver.openInputStream(uri)?.use { input ->
             val output = ByteArrayOutputStream()
@@ -313,12 +256,6 @@ object ConfigAutoRestore {
             else cursor.getString(0)
         }
     }.getOrNull()
-
-    private fun looksLikeConfigName(name: String): Boolean {
-        val normalized = name.trim().lowercase()
-        return normalized == DEFAULT_FILE_NAME ||
-            (normalized.startsWith("healthconnector-config") && normalized.endsWith(".json"))
-    }
 
     private fun looksLikeJsonName(name: String): Boolean =
         name.trim().lowercase().endsWith(".json")

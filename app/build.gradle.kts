@@ -38,7 +38,7 @@ android {
         getByName("debug") {
             applicationIdSuffix = if (project.hasProperty("parallelInstall")) ".transfer191" else ".test"
             versionNameSuffix = "-test"
-            manifestPlaceholders["appLabel"] = "HC 1.9.1 TEST"
+            manifestPlaceholders["appLabel"] = if (project.hasProperty("parallelInstall")) "HC 1.9.1 Перенос" else "HC 1.9.1 TEST"
         }
         getByName("release") {
             isDebuggable = false
