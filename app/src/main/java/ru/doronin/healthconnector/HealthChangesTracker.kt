@@ -71,6 +71,9 @@ class HealthChangesTracker(
         var observedChanges = 0
 
         for (type in recordTypes + ExtraMetrics.granted(client)) {
+            if (type == SkinTemperatureRecord::class &&
+                client.features.getFeatureStatus(androidx.health.connect.client.HealthConnectFeatures.FEATURE_SKIN_TEMPERATURE) !=
+                    androidx.health.connect.client.HealthConnectFeatures.FEATURE_STATUS_AVAILABLE) continue
             val key = "token_${type.qualifiedName}"
             var token = prefs.getString(key, null)
             if (token.isNullOrBlank()) {

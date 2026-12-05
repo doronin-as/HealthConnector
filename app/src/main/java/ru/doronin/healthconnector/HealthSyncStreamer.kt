@@ -154,6 +154,11 @@ class HealthSyncStreamer(
         }
         // Keep periodic work bounded. One deletion must not expand a two-day background run
         // into an unconditional 30-day rebuild.
+        // Revisit completed days once when upgrading or enabling new metrics.
+        val history = context.getSharedPreferences("metric_history", Context.MODE_PRIVATE)
+        val coverage = endpoint.hashCode().toString() + ":" + safeDays + ":" +
+            extraTypes.map { it.qualifiedName.orEmpty() }.sorted().joinToString()
+        val backfill = includeHistoricalChanges && history.getString("coverage_190", "") != coverage
         val requestedDateSet = requestedDates.toSet()
         val affectedDates = if (includeHistoricalChanges) {
             changes.affectedDates
@@ -167,6 +172,7 @@ class HealthSyncStreamer(
         }
 
         val dates = linkedSetOf<LocalDate>().apply {
+            if (backfill) addAll((0 until safeDays).map { today.minusDays(it.toLong()) })
             addAll(requestedDates)
             addAll(affectedDates)
             addAll(mappedDeletionDates)
@@ -261,7 +267,11 @@ class HealthSyncStreamer(
         }
 
         // Every day implied by the change feed was uploaded; only now advance the tokens.
-        changesTracker.commit(changes)
+        val deferred = (changes.affectedDates + deletionDates).any {
+            it >= oldestReadable && it <= today && it !in dates
+        }
+        if (!deferred) changesTracker.commit(changes)
+        if (backfill) history.edit().putString("coverage_190", coverage).apply()
 
         return SyncResult(
             days = dates.size,
@@ -768,7 +778,7 @@ val batcher = MeasurementBatcher(MAX_MEASUREMENTS_PER_REQUEST) { batch ->
             cyclingCadenceStats = cyclingCadenceStats,
             powerStats = powerStats,
             weightKg = weightKg,
-            workoutRecords = workoutRecords,
+            workoutRecords = workoutRecords.distinctBy { Triple(it.startTime, it.endTime, it.exerciseType) },
             sources = sources,
             cumulative = cumulative
         )
@@ -812,9 +822,10 @@ val batcher = MeasurementBatcher(MAX_MEASUREMENTS_PER_REQUEST) { batch ->
             )
         }
 
+        check(raw.failedBatches == 0) { "Сводка сохранена, но часть измерений не отправлена: ${raw.lastError}" }
         return DayResult(
             workouts = workoutRecords.size,
-            measurements = batcher.totalCount,
+            measurements = raw.sentMeasurements,
             sources = sources
         )
     }
@@ -886,13 +897,12 @@ val batcher = MeasurementBatcher(MAX_MEASUREMENTS_PER_REQUEST) { batch ->
                 measurements = batch,
                 sources = sources
             )
+            check(response != null && response.optBoolean("ok", false)) { "Нет подтверждения записи измерений" }
+            val skipped = response.optInt("measurementsSkipped", 0)
+            check(skipped == 0) { "Сервер пропустил $skipped измерений. ${response.optString("warning")}" }
             state.sentBatches++
             state.sentMeasurements += batchSize
-            val skipped = response?.optInt("measurementsSkipped", 0) ?: 0
-            val note = if (skipped > 0) {
-                " · сервер не хранит подробных строк: $skipped (${response?.optString("warning").orEmpty()})"
-            } else ""
-            onProgress("[$date] ✓ Пачка #$batchNumber принята · всего отправлено ${state.sentMeasurements} измерений$note")
+            onProgress("[$date] ✓ Пачка #$batchNumber принята · всего отправлено ${state.sentMeasurements} измерений")
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Throwable) {

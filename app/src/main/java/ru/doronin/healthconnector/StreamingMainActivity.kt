@@ -102,6 +102,15 @@ class StreamingMainActivity : AppCompatActivity() {
 
     private fun requestedPermissions() = HealthConnectPermissionSet.requestPermissions(client)
 
+    private val extraLauncher = registerForActivityResult(
+        PermissionController.createRequestPermissionResultContract()
+    ) {
+        lifecycleScope.launch {
+            val count = ExtraMetrics.granted(client).size
+            binding.status.text = "Доступно дополнительных типов данных: $count. Запустите синхронизацию для отправки."
+        }
+    }
+
     private val permissionLauncher = registerForActivityResult(
         PermissionController.createRequestPermissionResultContract()
     ) { granted ->
@@ -176,7 +185,7 @@ class StreamingMainActivity : AppCompatActivity() {
                 .setTitle("Передача на настроенный сервер")
                 .setMessage("Выберите в Health Connect только те данные, которые хотите отправлять. Доступные категории включают питание, воду, состав тела, давление, глюкозу и сведения о репродуктивном здоровье. Выданный доступ можно отозвать в Health Connect.")
                 .setPositiveButton("Выбрать") { _, _ ->
-                    permissionLauncher.launch(ExtraMetrics.permissions(client))
+                    extraLauncher.launch(ExtraMetrics.permissions(client))
                 }.setNegativeButton("Отмена", null).show()
         }
         binding.permissions.setOnClickListener { permissionLauncher.launch(requestedPermissions()) }

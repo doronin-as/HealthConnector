@@ -110,8 +110,11 @@ function workoutViews_(book, sheet, rows) {
   if (sheet.archiveOnly || !rows.length) return;
   for (const code of new Set(rows.map(row => Number(row[3])).filter(Number.isSafeInteger))) {
     const name = 'HC_Спорт_' + code + '_' + exerciseName_(code);
-    if (book.getSheetByName(name)) continue;
-    const view = ensureSheet_(book, name, WORKOUT_HEADERS);
+    const existing = book.getSheetByName(name);
+    const view = existing || ensureSheet_(book, name, WORKOUT_HEADERS);
+    const needed = sheet.getLastRow();
+    if (view.getMaxRows() < needed) view.insertRowsAfter(view.getMaxRows(), needed - view.getMaxRows());
+    if (existing) continue;
     const locale = book.getSpreadsheetLocale().replace('_', '-');
     const sep = (1.1).toLocaleString(locale).includes(',') ? ';' : ',';
     const source = "'" + WORKOUTS_SHEET + "'!";
@@ -236,6 +239,13 @@ function doPost(e) {
     return json_({ ok: false, errorCode: 'ABORTED', message: 'Синхронизация остановлена пользователем' });
   }
 
+  // Only authenticated phone traffic can defer new maintenance jobs. Never
+  // interrupt a current write or change the user's persistent pause switch.
+  if (['healthSyncPlanV3', 'healthSyncV3', 'healthChangesV3'].includes(payload.action)) {
+    try { PropertiesService.getScriptProperties().setProperty('PHONE_PRIORITY_UNTIL', String(Date.now() + 120000)); }
+    catch (_) { // A quota error must not prevent the actual upload.
+    }
+  }
   const lock = LockService.getScriptLock();
   try {
     if (!lock.tryLock(LOCK_WAIT_MS_V1)) {
@@ -3889,7 +3899,9 @@ function isAbortedRunV1_(payload) {
 }
 
 function serverJobsPausedV1_() {
-  return PropertiesService.getScriptProperties().getProperty(SERVER_JOBS_PAUSED_PROP_V1) === '1';
+  const props = PropertiesService.getScriptProperties();
+  return props.getProperty(SERVER_JOBS_PAUSED_PROP_V1) === '1' ||
+    Number(props.getProperty('PHONE_PRIORITY_UNTIL') || 0) > Date.now();
 }
 
 function abortSyncV1_(payload) {
