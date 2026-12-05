@@ -36,13 +36,97 @@ const DAY_HEADERS = [
   'AvgPowerW', 'MaxPowerW'
 ];
 
+const EXERCISE_NAMES = {
+  "0": "Другая тренировка",
+  "2": "Бадминтон",
+  "4": "Бейсбол",
+  "5": "Баскетбол",
+  "8": "Велосипед",
+  "9": "Велотренажёр",
+  "10": "Интенсивная тренировка",
+  "11": "Бокс",
+  "13": "Калистеника",
+  "14": "Крикет",
+  "16": "Танцы",
+  "25": "Эллипс",
+  "26": "Групповое занятие",
+  "27": "Фехтование",
+  "28": "Американский футбол",
+  "29": "Австралийский футбол",
+  "31": "Фрисби",
+  "32": "Гольф",
+  "33": "Дыхательная практика",
+  "34": "Гимнастика",
+  "35": "Гандбол",
+  "36": "Интервальная тренировка",
+  "37": "Поход",
+  "38": "Хоккей",
+  "39": "Коньки",
+  "44": "Единоборства",
+  "46": "Гребля веслом",
+  "47": "Параплан",
+  "48": "Пилатес",
+  "50": "Ракетбол",
+  "51": "Скалолазание",
+  "52": "Хоккей на роликах",
+  "53": "Гребля",
+  "54": "Гребной тренажёр",
+  "55": "Регби",
+  "56": "Бег",
+  "57": "Беговая дорожка",
+  "58": "Парусный спорт",
+  "59": "Дайвинг",
+  "60": "Катание на коньках или роликах",
+  "61": "Лыжи",
+  "62": "Сноуборд",
+  "63": "Снегоступы",
+  "64": "Футбол",
+  "65": "Софтбол",
+  "66": "Сквош",
+  "68": "Подъём по лестнице",
+  "69": "Степпер",
+  "70": "Силовая тренировка",
+  "71": "Растяжка",
+  "72": "Сёрфинг",
+  "73": "Плавание на открытой воде",
+  "74": "Плавание в бассейне",
+  "75": "Настольный теннис",
+  "76": "Теннис",
+  "78": "Волейбол",
+  "79": "Ходьба",
+  "80": "Водное поло",
+  "81": "Тяжёлая атлетика",
+  "82": "Кресло-коляска",
+  "83": "Йога"
+};
+
+function exerciseName_(code) {
+  return Object.prototype.hasOwnProperty.call(EXERCISE_NAMES, code)
+    ? EXERCISE_NAMES[code] : 'Неизвестный вид (' + Number(code) + ')';
+}
+
+// Live views follow edits and deletions in the canonical session table.
+function workoutViews_(book, sheet, rows) {
+  if (sheet.archiveOnly || !rows.length) return;
+  for (const code of new Set(rows.map(row => Number(row[3])).filter(Number.isSafeInteger))) {
+    const name = 'HC_Спорт_' + code + '_' + exerciseName_(code);
+    if (book.getSheetByName(name)) continue;
+    const view = ensureSheet_(book, name, WORKOUT_HEADERS);
+    const locale = book.getSpreadsheetLocale().replace('_', '-');
+    const sep = (1.1).toLocaleString(locale).includes(',') ? ';' : ',';
+    const source = "'" + WORKOUTS_SHEET + "'!";
+    view.getRange(2, 1).setFormula('=IFNA(FILTER(' + source + 'A2:AE' + sep +
+      source + 'D2:D=' + code + sep + source + 'A2:A<>"")' + sep + '"")');
+  }
+}
+
 const WORKOUT_HEADERS = [
   'Id', 'Start', 'End', 'ExerciseType', 'Title', 'DurationMin', 'SourcePackage', 'SyncedAt',
   'Notes', 'DistanceKm', 'Steps', 'ActiveCaloriesKcal', 'TotalCaloriesKcal',
   'AvgHeartRate', 'MinHeartRate', 'MaxHeartRate', 'AvgSpeedKmh', 'MaxSpeedKmh',
   'AvgStepCadence', 'MaxStepCadence', 'AvgCyclingCadence', 'MaxCyclingCadence',
   'AvgPowerW', 'MaxPowerW', 'ElevationGainedM', 'FloorsClimbed',
-  'SegmentsJson', 'LapsJson', 'RouteState', 'SourceName'
+  'SegmentsJson', 'LapsJson', 'RouteState', 'SourceName', 'ExerciseName'
 ];
 
 const SLEEP_HEADERS = [
@@ -604,7 +688,7 @@ function importHealthPayload_(spreadsheet, logSheet, payload) {
     nullable_(w.minimumHeartRate), nullable_(w.maximumHeartRate), nullable_(w.averageSpeedKmh), nullable_(w.maximumSpeedKmh),
     nullable_(w.averageStepCadence), nullable_(w.maximumStepCadence), nullable_(w.averageCyclingCadence), nullable_(w.maximumCyclingCadence),
     nullable_(w.averagePowerW), nullable_(w.maximumPowerW), nullable_(w.elevationGainedM), nullable_(w.floorsClimbed),
-    nullable_(w.segmentsJson), nullable_(w.lapsJson), nullable_(w.routeState), nullable_(w.sourceName)
+    nullable_(w.segmentsJson), nullable_(w.lapsJson), nullable_(w.routeState), nullable_(w.sourceName), exerciseName_(w.exerciseType)
   ]);
 
   const sleepRows = (payload.sleepSessions || []).map(x => [
@@ -620,6 +704,7 @@ function importHealthPayload_(spreadsheet, logSheet, payload) {
   ]);
 
   upsertByKey_(workoutsSheet, workoutRows, 1);
+  workoutViews_(spreadsheet, workoutsSheet, workoutRows);
   upsertByKey_(sleepSheet, sleepRows, 1);
   upsertByKey_(measurementsSheet, measurementRows, 1);
   upsertByKey_(daysSheet, dayRows, 1);
@@ -1294,7 +1379,7 @@ function importHealthPayloadV3_(spreadsheet, logSheet, payload) {
     nullable_(w.minimumHeartRate), nullable_(w.maximumHeartRate), nullable_(w.averageSpeedKmh), nullable_(w.maximumSpeedKmh),
     nullable_(w.averageStepCadence), nullable_(w.maximumStepCadence), nullable_(w.averageCyclingCadence), nullable_(w.maximumCyclingCadence),
     nullable_(w.averagePowerW), nullable_(w.maximumPowerW), nullable_(w.elevationGainedM), nullable_(w.floorsClimbed),
-    nullable_(w.segmentsJson), nullable_(w.lapsJson), nullable_(w.routeState), nullable_(w.sourceName)
+    nullable_(w.segmentsJson), nullable_(w.lapsJson), nullable_(w.routeState), nullable_(w.sourceName), exerciseName_(w.exerciseType)
   ]);
   const sleepRows = (payload.sleepSessions || []).map(x => [
     x.id, x.start, x.end, nullable_(x.durationMinutes), nullable_(x.title), nullable_(x.notes),
@@ -1320,6 +1405,7 @@ function importHealthPayloadV3_(spreadsheet, logSheet, payload) {
   ]);
 
   upsertByKey_(workoutsSheet, workoutRows, 1);
+  workoutViews_(spreadsheet, workoutsSheet, workoutRows);
   upsertByKey_(sleepSheet, sleepRows, 1);
   const raw = writeRawMeasurementsGuardedV1_(measurementsSheet, measurementRows);
   upsertDayObjectsPartialV3_(daysSheet, payload.days || [], syncedAt, spreadsheet.getSpreadsheetTimeZone(), payload.dayComplete);
@@ -3423,7 +3509,7 @@ function importHealthArchiveFilesV4_(spreadsheet, payload) {
     nullable_(w.minimumHeartRate), nullable_(w.maximumHeartRate), nullable_(w.averageSpeedKmh), nullable_(w.maximumSpeedKmh),
     nullable_(w.averageStepCadence), nullable_(w.maximumStepCadence), nullable_(w.averageCyclingCadence), nullable_(w.maximumCyclingCadence),
     nullable_(w.averagePowerW), nullable_(w.maximumPowerW), nullable_(w.elevationGainedM), nullable_(w.floorsClimbed),
-    nullable_(w.segmentsJson), nullable_(w.lapsJson), nullable_(w.routeState), nullable_(w.sourceName)
+    nullable_(w.segmentsJson), nullable_(w.lapsJson), nullable_(w.routeState), nullable_(w.sourceName), exerciseName_(w.exerciseType)
   ]);
   const sleepRows = (payload.sleepSessions || []).map(x => [
     x.id, x.start, x.end, nullable_(x.durationMinutes), nullable_(x.title), nullable_(x.notes),
@@ -3496,11 +3582,14 @@ function archiveRowsToDriveV1_(spreadsheet, source, headers, rows, operation, ta
   const days = new Map();
   rows.forEach(row => {
     const day = archiveDayKeyV1_(headers, row, tz);
-    if (!days.has(day)) days.set(day, []);
-    days.get(day).push(row);
+    const key = source === WORKOUTS_SHEET && operation === 'upsert'
+      ? day + '__sport_' + Number(row[3]) : day;
+    if (!days.has(key)) days.set(key, []);
+    days.get(key).push(row);
   });
   const files = [];
-  days.forEach((dailyRows, day) => {
+  days.forEach((dailyRows, fileKey) => {
+    const day = fileKey.split("__sport_")[0];
     // A day can have arbitrarily many parts. The bound is only a per-file chunk,
     // never a daily cap; it keeps Apps Script memory and verification bounded.
     for (let offset = 0; offset < dailyRows.length; offset += 2000) {
@@ -3510,7 +3599,7 @@ function archiveRowsToDriveV1_(spreadsheet, source, headers, rows, operation, ta
       };
       const text = JSON.stringify(document);
       const digest = archiveDigestV1_(text);
-      const filename = day + '__' + source + '__' + digest + '.json.gz';
+      const filename = day + '__' + source + (fileKey.includes('__sport_') ? fileKey.slice(day.length) : '') + '__' + digest + '.json.gz';
       const existing = folder.getFilesByName(filename);
       let file = null;
       while (existing.hasNext()) {

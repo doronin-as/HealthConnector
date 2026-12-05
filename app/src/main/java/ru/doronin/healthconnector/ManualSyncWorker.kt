@@ -58,7 +58,13 @@ class ManualSyncWorker(appContext: Context, workerParams: WorkerParameters) : Co
                 Result.success(workDataOf(KEY_DAYS to result.days,KEY_WORKOUTS to result.workouts,KEY_MEASUREMENTS to result.measurements,KEY_SOURCES to result.sources))
             }
         } catch (cancelled: CancellationException) { SyncDiagnostics.skipped(applicationContext,"manual","Foreground-задание отменено системой"); throw cancelled }
-        catch (error: Throwable) { SyncDiagnostics.failure(applicationContext,runId,"manual",error); failure(error.message ?: error.javaClass.simpleName) }
+        catch (error: Throwable) { SyncDiagnostics.failure(applicationContext,runId,"manual",error)
+            val reason = error.message.orEmpty()
+            val transient = error is java.io.IOException ||
+                Regex("lock_busy|блокиров|timeout|timed out|http (429|5..)|connection reset|сервер занят", RegexOption.IGNORE_CASE).containsMatchIn(reason)
+            if (transient && runAttemptCount < 4) Result.retry()
+            else failure(error.message ?: error.javaClass.simpleName)
+        }
     }
     private fun publish(message:String) { setProgressAsync(workDataOf(KEY_PROGRESS to message)); SyncForeground.update(applicationContext,SyncForeground.MANUAL_NOTIFICATION_ID,"HealthConnector · синхронизация",message) }
     private fun failure(message:String):Result=Result.failure(Data.Builder().putString(KEY_ERROR,message).build())

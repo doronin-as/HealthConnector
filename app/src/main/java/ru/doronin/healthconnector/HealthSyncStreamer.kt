@@ -61,6 +61,7 @@ class HealthSyncStreamer(
     private val context: Context,
     private val client: HealthConnectClient
 ) {
+    private var extraTypes = emptyList<kotlin.reflect.KClass<out Record>>()
     private val aggregateReader = HealthAggregateReader(client)
     private val changesTracker = HealthChangesTracker(context, client)
     private val permissionDeniedTypes = linkedSetOf<String>()
@@ -107,6 +108,7 @@ class HealthSyncStreamer(
         onProgress("Проверяю версию Google Sheets…")
         val serverOffsetMs = ServerCompatibility.requireV3(endpoint)
         runStartedAtServerMs = System.currentTimeMillis() + serverOffsetMs
+        extraTypes = ExtraMetrics.granted(client)
         permissionDeniedTypes.clear()
         onProgress("Проверяю состояние Dashboard…")
         val plan = runCatching { fetchSyncPlan(endpoint, token, safeDays) }
@@ -576,7 +578,9 @@ val batcher = MeasurementBatcher(MAX_MEASUREMENTS_PER_REQUEST) { batch ->
             for (r in records) emit("VO2Max", r.time, null, null, r.vo2MillilitersPerMinuteKilogram, "ml/min/kg", r)
         }
         run {
-            val rawRecords = safeReadAll<SkinTemperatureRecord>(dayStart, dayEnd)
+            val rawRecords = if (client.features.getFeatureStatus(androidx.health.connect.client.HealthConnectFeatures.FEATURE_SKIN_TEMPERATURE) ==
+                androidx.health.connect.client.HealthConnectFeatures.FEATURE_STATUS_AVAILABLE)
+                safeReadAll<SkinTemperatureRecord>(dayStart, dayEnd) else emptyList()
             val records = preferBestSource(rawRecords)
             readDiagnostics.add(
                 "Температура кожи",
@@ -698,10 +702,25 @@ val batcher = MeasurementBatcher(MAX_MEASUREMENTS_PER_REQUEST) { batch ->
         }
 
         onProgress("[$date] Этап 7/8 · собираю тренировки…")
+        for (type in extraTypes) {
+            var page: String? = null
+            do {
+                val result = client.readRecords(ReadRecordsRequest(
+                    recordType = type, timeRangeFilter = TimeRangeFilter.between(dayStart, dayEnd),
+                    pageSize = HEALTH_CONNECT_PAGE_SIZE, pageToken = page
+                ))
+                for (record in result.records) {
+                    val start = ExtraMetrics.start(record) ?: continue
+                    if (start >= dayStart && start < dayEnd) ExtraMetrics.export(record, ::emit)
+                }
+                page = result.pageToken
+            } while (!page.isNullOrEmpty())
+        }
+
         val rawWorkoutRecords = safeReadAll<ExerciseSessionRecord>(dayStart, dayEnd)
-        val workoutRecords = preferBestSource(rawWorkoutRecords)
+        val workoutRecords = rawWorkoutRecords
             .filter { it.startTime >= dayStart && it.startTime < dayEnd }
-            .distinctBy { "${it.startTime}|${it.endTime}|${it.exerciseType}" }
+            .distinctBy { stableRecordId(it, "workout|${it.startTime}|${it.endTime}|${it.exerciseType}") }
         readDiagnostics.add(
             "Тренировки",
             rawWorkoutRecords,

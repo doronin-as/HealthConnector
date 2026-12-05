@@ -100,12 +100,7 @@ class StreamingMainActivity : AppCompatActivity() {
                 HealthConnectFeatures.FEATURE_READ_HEALTH_DATA_IN_BACKGROUND
             ) == HealthConnectFeatures.FEATURE_STATUS_AVAILABLE
 
-    private fun requestedPermissions(): Set<String> = buildSet {
-        addAll(recordPermissions)
-        if (backgroundReadAvailable()) {
-            add(HealthPermission.PERMISSION_READ_HEALTH_DATA_IN_BACKGROUND)
-        }
-    }
+    private fun requestedPermissions() = HealthConnectPermissionSet.requestPermissions(client)
 
     private val permissionLauncher = registerForActivityResult(
         PermissionController.createRequestPermissionResultContract()
@@ -168,16 +163,42 @@ class StreamingMainActivity : AppCompatActivity() {
             saveSettingsFromForm()
             importCsvLauncher.launch(arrayOf("text/csv", "text/comma-separated-values", "text/plain", "application/csv"))
         }
+        binding.pinWater.setOnClickListener {
+            val manager = android.appwidget.AppWidgetManager.getInstance(this)
+            val provider = android.content.ComponentName(this, ru.doronin.healthconnector.water.WaterWidgetProvider::class.java)
+            if (!manager.isRequestPinAppWidgetSupported || !manager.requestPinAppWidget(provider, null, null)) {
+                android.widget.Toast.makeText(this, "Удерживайте рабочий стол → Виджеты → Health Connector → Вода",
+                    android.widget.Toast.LENGTH_LONG).show()
+            }
+        }
+        binding.extraMetrics.setOnClickListener {
+            android.app.AlertDialog.Builder(this)
+                .setTitle("Передача на настроенный сервер")
+                .setMessage("Выберите в Health Connect только те данные, которые хотите отправлять. Доступные категории включают питание, воду, состав тела, давление, глюкозу и сведения о репродуктивном здоровье. Выданный доступ можно отозвать в Health Connect.")
+                .setPositiveButton("Выбрать") { _, _ ->
+                    permissionLauncher.launch(ExtraMetrics.permissions(client))
+                }.setNegativeButton("Отмена", null).show()
+        }
         binding.permissions.setOnClickListener { permissionLauncher.launch(requestedPermissions()) }
         binding.sync.setOnClickListener {
             val settings = saveSettingsFromForm()
             if (settings.endpoint.isBlank() || settings.token.isBlank()) {
                 binding.status.text = "Укажи URL Apps Script и токен"
             } else {
-                // Manual sync must read Health Connect while the app is in the
-                // foreground. WorkManager is reserved for periodic background
-                // syncs that have explicit Background Read capability/grant.
-                lifecycleScope.launch { synchronize(settings) }
+                lifecycleScope.launch {
+                    val canRun = runCatching {
+                        backgroundReadAvailable() && HealthPermission.PERMISSION_READ_HEALTH_DATA_IN_BACKGROUND in
+                            client.permissionController.getGrantedPermissions()
+                    }.getOrDefault(false)
+                    if (canRun) {
+                        ManualSyncScheduler.enqueue(this@StreamingMainActivity)
+                    } else {
+                        android.widget.Toast.makeText(this@StreamingMainActivity,
+                            "Оставьте экран открытым. Для работы в фоне разрешите фоновое чтение Health Connect.",
+                            android.widget.Toast.LENGTH_LONG).show()
+                        synchronize(settings)
+                    }
+                }
             }
         }
         setupManualSyncObserver()
@@ -188,7 +209,7 @@ class StreamingMainActivity : AppCompatActivity() {
         androidx.work.WorkManager.getInstance(this)
             .getWorkInfosForUniqueWorkLiveData(ManualSyncScheduler.UNIQUE_WORK_NAME)
             .observe(this) { works ->
-                val work = works.lastOrNull() ?: return@observe
+                val work = works.firstOrNull { !it.state.isFinished } ?: works.firstOrNull() ?: return@observe
                 val progress = work.progress.getString(ManualSyncWorker.KEY_PROGRESS).orEmpty()
                 when (work.state) {
                     androidx.work.WorkInfo.State.ENQUEUED, androidx.work.WorkInfo.State.BLOCKED ->
