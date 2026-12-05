@@ -57,6 +57,12 @@ jobs:
         with:
           name: health-connector-test-apk
           path: app/build/outputs/apk/debug/app-debug.apk
+      - name: Build parallel installation for migration from a differently signed TEST
+        run: gradle :app:assembleDebug -PparallelInstall --stacktrace
+      - uses: actions/upload-artifact@v4
+        with:
+          name: health-connector-parallel-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
       - name: Restore stable release signing key
         if: env.HC_SIGNING_KEY_B64 != ''
         run: |

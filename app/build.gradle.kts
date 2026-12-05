@@ -29,16 +29,16 @@ android {
         applicationId = "ru.doronin.healthconnector.stable"
         minSdk = 26
         targetSdk = 35
-        versionCode = 57
-        versionName = "1.9.0"
+        versionCode = 58
+        versionName = "1.9.1"
         manifestPlaceholders["appLabel"] = "Health Connector"
     }
 
     buildTypes {
         getByName("debug") {
-            applicationIdSuffix = ".test"
+            applicationIdSuffix = if (project.hasProperty("parallelInstall")) ".transfer191" else ".test"
             versionNameSuffix = "-test"
-            manifestPlaceholders["appLabel"] = "HC 1.9.0 TEST"
+            manifestPlaceholders["appLabel"] = "HC 1.9.1 TEST"
         }
         getByName("release") {
             isDebuggable = false
@@ -68,6 +68,6 @@ dependencies {
     implementation("androidx.health.connect:connect-client:1.1.0")
     implementation("androidx.work:work-runtime-ktx:2.10.1")
     implementation("com.google.guava:guava:33.3.1-android")
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.1")
     testImplementation("junit:junit:4.13.2")
 }

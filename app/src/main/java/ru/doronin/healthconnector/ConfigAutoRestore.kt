@@ -68,6 +68,7 @@ object ConfigAutoRestore {
         for (candidate in candidates) {
             val raw = runCatching { candidate.readText() }.getOrNull() ?: continue
             val parsed = runCatching { parse(raw) }.getOrNull() ?: continue
+            if (parsed.token.isNullOrBlank()) continue
             apply(app, parsed)
             return@withContext RestoreResult(
                 restored = true,
@@ -83,25 +84,39 @@ object ConfigAutoRestore {
         )
     }
 
-    suspend fun importFromUri(context: Context, uri: Uri): RestoreResult = withContext(Dispatchers.IO) {
-        val app = context.applicationContext
-        val raw = readUriText(app, uri)
-            ?: return@withContext RestoreResult(false, message = "Не удалось прочитать JSON")
-        val parsed = runCatching { parse(raw) }.getOrElse { error ->
-            return@withContext RestoreResult(
-                false,
-                source = uri.toString(),
-                message = error.message ?: "Некорректный JSON-конфиг"
-            )
+    suspend fun importFromUri(context: android.app.Activity, uri: Uri): RestoreResult =
+        withContext(Dispatchers.IO) {
+            val app = context.applicationContext
+            val raw = readUriText(app, uri)
+                ?: return@withContext RestoreResult(false, message = "Не удалось прочитать JSON")
+            val root = runCatching { JSONObject(raw) }.getOrNull()
+                ?: return@withContext RestoreResult(false, message = "Некорректный JSON")
+            val encrypted = root.optString("format") == BackupCipher.FORMAT
+            val plain = if (encrypted) {
+                val password = backupPassword(context, false)
+                    ?: return@withContext RestoreResult(false, message = "Восстановление отменено")
+                try {
+                    BackupCipher.open(root.getString("data"), password)
+                } catch (_: Exception) {
+                    return@withContext RestoreResult(false, message = "Неверный пароль или повреждённый файл. Настройки сохранены без изменений.")
+                } finally { password.fill('\u0000') }
+            } else raw
+            val parsed = runCatching { parse(plain) }.getOrNull()
+                ?: return@withContext RestoreResult(false, message = "Проверьте формат копии и HTTPS-адрес сервера")
+            val hasToken = !parsed.token.isNullOrBlank()
+            if (encrypted && !hasToken) return@withContext RestoreResult(false, message = "В защищённой копии нет ключа")
+            try {
+                apply(app, parsed)
+                val message = when {
+                    hasToken -> "Настройки и API-ключ восстановлены"
+                    SecureTokenStore(app).getToken().isNotBlank() -> "В файле нет ключа. Сохранён действующий ключ."
+                    else -> "В файле нет API-ключа. Введите его в настройках."
+                }
+                RestoreResult(true, tokenRestored = hasToken, message = message)
+            } catch (_: Exception) {
+                RestoreResult(false, message = "Не удалось сохранить настройки. Проверьте адрес и ключ.")
+            }
         }
-        apply(app, parsed)
-        RestoreResult(
-            restored = true,
-            source = uri.toString(),
-            tokenRestored = !parsed.token.isNullOrBlank(),
-            message = "Конфигурация восстановлена"
-        )
-    }
 
     internal fun parse(raw: String): ParsedConfig {
         require(raw.toByteArray(Charsets.UTF_8).size <= MAX_CONFIG_BYTES) {
@@ -129,7 +144,7 @@ object ConfigAutoRestore {
         // Legacy/user-created configuration may contain a token. Modern exports
         // deliberately omit it; if absent, an already configured secure token is
         // preserved instead of being cleared.
-        val token = firstString(json, "token", "apiToken", "accessToken")
+        val token = firstString(json, "token", "apiToken", "API_TOKEN", "api_token", "secretKey", "accessToken")
             ?.trim()
             ?.takeIf { it.isNotEmpty() }
 
@@ -147,6 +162,9 @@ object ConfigAutoRestore {
         val previousEndpoint = prefs.getString("endpoint", "").orEmpty().trim()
         val endpointChanged = previousEndpoint.isNotBlank() && previousEndpoint != config.endpoint
 
+        // Never send an existing credential to a different imported endpoint.
+        val tokenStore = SecureTokenStore(context)
+        if (endpointChanged || previousEndpoint.isBlank()) tokenStore.clear()
         prefs.edit()
             .putString("endpoint", config.endpoint)
             .putInt("days", config.days)
@@ -155,11 +173,7 @@ object ConfigAutoRestore {
             .remove("token")
             .apply()
 
-        val tokenStore = SecureTokenStore(context)
-        when {
-            !config.token.isNullOrBlank() -> tokenStore.setToken(config.token)
-            endpointChanged -> tokenStore.clear()
-        }
+        if (!config.token.isNullOrBlank()) tokenStore.setToken(config.token)
         BackgroundSyncScheduler.apply(context)
     }
 
