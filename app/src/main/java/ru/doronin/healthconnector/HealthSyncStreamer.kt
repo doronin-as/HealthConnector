@@ -712,21 +712,7 @@ val batcher = MeasurementBatcher(MAX_MEASUREMENTS_PER_REQUEST) { batch ->
         }
 
         onProgress("[$date] Этап 7/8 · собираю тренировки…")
-        for (type in extraTypes) {
-            var page: String? = null
-            do {
-                val result = client.readRecords(ReadRecordsRequest(
-                    recordType = type, timeRangeFilter = TimeRangeFilter.between(dayStart, dayEnd),
-                    pageSize = HEALTH_CONNECT_PAGE_SIZE, pageToken = page
-                ))
-                for (record in result.records) {
-                    val start = ExtraMetrics.start(record) ?: continue
-                    if (start >= dayStart && start < dayEnd) ExtraMetrics.export(record, ::emit)
-                }
-                page = result.pageToken
-            } while (!page.isNullOrEmpty())
-        }
-
+        exportExtras(dayStart, dayEnd, ::emit)
         val rawWorkoutRecords = safeReadAll<ExerciseSessionRecord>(dayStart, dayEnd)
         val workoutRecords = rawWorkoutRecords
             .filter { it.startTime >= dayStart && it.startTime < dayEnd }
@@ -1748,14 +1734,41 @@ val batcher = MeasurementBatcher(MAX_MEASUREMENTS_PER_REQUEST) { batch ->
         return HealthSourceCatalog.displayName(packageName)
     }
 
-    private suspend inline fun <reified T : Record> safeReadAll(start: Instant, end: Instant): List<T> {
+    private suspend fun exportExtras(
+        dayStart: Instant, dayEnd: Instant,
+        emit: suspend (String, Instant?, Instant?, Instant?, Any?, String, Record, String) -> Unit
+    ) {
+        for (type in extraTypes) {
+            var page: String? = null
+            do {
+                val result = client.readRecords(ReadRecordsRequest(
+                    recordType = type, timeRangeFilter = TimeRangeFilter.between(dayStart, dayEnd),
+                    pageSize = HEALTH_CONNECT_PAGE_SIZE, pageToken = page
+                ))
+                for (record in result.records) {
+                    val start = ExtraMetrics.start(record) ?: continue
+                    if (start >= dayStart && start < dayEnd) ExtraMetrics.export(record, emit)
+                }
+                page = result.pageToken
+            } while (!page.isNullOrEmpty())
+        }
+
+    }
+
+    private suspend inline fun <reified T : Record> safeReadAll(start: Instant, end: Instant): List<T> =
+        readWithRetry(T::class, start, end)
+
+    private suspend fun <T : Record> readWithRetry(
+        type: kotlin.reflect.KClass<T>, start: Instant, end: Instant
+    ): List<T> {
         var lastError: Exception? = null
         repeat(HEALTH_CONNECT_READ_RETRIES) { attempt ->
             try {
-                return readAll(start, end)
+                return readPages(type, start, end, emptySet())
             } catch (error: Exception) {
+                if (error is CancellationException) throw error
                 if (HealthConnectErrorUtils.isPermissionFailure(error)) {
-                    permissionDeniedTypes += typeKey<T>()
+                    permissionDeniedTypes += (type.qualifiedName ?: type.simpleName ?: "unknown")
                     return emptyList()
                 }
                 lastError = error
@@ -1765,7 +1778,7 @@ val batcher = MeasurementBatcher(MAX_MEASUREMENTS_PER_REQUEST) { batch ->
             }
         }
         throw IllegalStateException(
-            "Health Connect: ошибка чтения ${T::class.simpleName}: ${lastError?.message ?: "неизвестная ошибка"}",
+            "Health Connect: ошибка чтения ${type.simpleName}: ${lastError?.message ?: "неизвестная ошибка"}",
             lastError
         )
     }
@@ -1867,13 +1880,17 @@ val batcher = MeasurementBatcher(MAX_MEASUREMENTS_PER_REQUEST) { batch ->
         start: Instant,
         end: Instant,
         dataOriginFilter: Set<DataOrigin> = emptySet()
+    ): List<T> = readPages(T::class, start, end, dataOriginFilter)
+
+    private suspend fun <T : Record> readPages(
+        type: kotlin.reflect.KClass<T>, start: Instant, end: Instant, dataOriginFilter: Set<DataOrigin>
     ): List<T> {
         val all = ArrayList<T>()
         var pageToken: String? = null
         do {
             val response = client.readRecords(
                 ReadRecordsRequest(
-                    recordType = T::class,
+                    recordType = type,
                     timeRangeFilter = TimeRangeFilter.between(start, end),
                     dataOriginFilter = dataOriginFilter,
                     pageSize = HEALTH_CONNECT_PAGE_SIZE,
