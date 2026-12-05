@@ -70,7 +70,10 @@ class HealthChangesTracker(
         val pendingTokens = linkedMapOf<String, String>()
         var observedChanges = 0
 
-        for (type in recordTypes) {
+        for (type in recordTypes + ExtraMetrics.granted(client)) {
+            if (type == SkinTemperatureRecord::class &&
+                client.features.getFeatureStatus(androidx.health.connect.client.HealthConnectFeatures.FEATURE_SKIN_TEMPERATURE) !=
+                    androidx.health.connect.client.HealthConnectFeatures.FEATURE_STATUS_AVAILABLE) continue
             val key = "token_${type.qualifiedName}"
             var token = prefs.getString(key, null)
             if (token.isNullOrBlank()) {
@@ -161,7 +164,7 @@ class HealthChangesTracker(
         is RespiratoryRateRecord -> setOf(record.time.atZone(zone).toLocalDate())
         is Vo2MaxRecord -> setOf(record.time.atZone(zone).toLocalDate())
         is WeightRecord -> setOf(record.time.atZone(zone).toLocalDate())
-        else -> emptySet()
+        else -> ExtraMetrics.start(record)?.let { setOf(it.atZone(zone).toLocalDate()) } ?: emptySet()
     }
 
     private fun intervalDates(start: Instant, end: Instant, zone: ZoneId): Set<LocalDate> {

@@ -49,7 +49,7 @@ class BackgroundSyncWorker(
                 saveBackgroundStatus("Не удалось проверить разрешения Health Connect")
                 return Result.retry()
             }
-        val missingReadPermissions = HealthConnectPermissionSet.readPermissions - granted
+        val missingReadPermissions = HealthConnectPermissionSet.required(client) - granted
         if (missingReadPermissions.isNotEmpty()) {
             saveBackgroundStatus(
                 "Фоновая синхронизация остановлена: не хватает разрешений Health Connect " +
@@ -107,7 +107,7 @@ class BackgroundSyncWorker(
                 val message = "Пропущено: уже выполняется $running"
                 SyncDiagnostics.skipped(applicationContext, "background", message)
                 saveBackgroundStatus(message)
-                Result.success()
+                Result.retry()
             } else {
                 val now = System.currentTimeMillis()
                 prefs.edit()

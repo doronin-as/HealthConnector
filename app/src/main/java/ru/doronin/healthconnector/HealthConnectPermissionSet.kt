@@ -53,13 +53,18 @@ object HealthConnectPermissionSet {
         HealthPermission.getReadPermission(WeightRecord::class)
     )
 
+    fun required(client: HealthConnectClient): Set<String> =
+        if (client.features.getFeatureStatus(HealthConnectFeatures.FEATURE_SKIN_TEMPERATURE) ==
+            HealthConnectFeatures.FEATURE_STATUS_AVAILABLE) readPermissions
+        else readPermissions - HealthPermission.getReadPermission(SkinTemperatureRecord::class)
+
     suspend fun missingReadPermissions(client: HealthConnectClient): Set<String> {
         val granted = client.permissionController.getGrantedPermissions()
-        return readPermissions - granted
+        return required(client) - granted
     }
 
     fun requestPermissions(client: HealthConnectClient): Set<String> = buildSet {
-        addAll(readPermissions)
+        addAll(required(client))
         if (client.features.getFeatureStatus(
                 HealthConnectFeatures.FEATURE_READ_HEALTH_DATA_IN_BACKGROUND
             ) == HealthConnectFeatures.FEATURE_STATUS_AVAILABLE

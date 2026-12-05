@@ -463,6 +463,16 @@
                             android:textSize="14sp"
                             android:alpha="0.72" />
 
+                        <Button
+                            android:id="@+id/pinWater"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:text="Добавить виджет воды на рабочий стол" />
+                        <Button
+                            android:id="@+id/extraMetrics"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:text="Дополнительные показатели для отправки" />
                         <com.google.android.material.button.MaterialButton
                             android:id="@+id/permissions"
                             style="@style/Widget.Material3.Button.OutlinedButton"

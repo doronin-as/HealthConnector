@@ -61,6 +61,7 @@ class HealthSyncStreamer(
     private val context: Context,
     private val client: HealthConnectClient
 ) {
+    private var extraTypes = emptyList<kotlin.reflect.KClass<out Record>>()
     private val aggregateReader = HealthAggregateReader(client)
     private val changesTracker = HealthChangesTracker(context, client)
     private val permissionDeniedTypes = linkedSetOf<String>()
@@ -107,6 +108,7 @@ class HealthSyncStreamer(
         onProgress("Проверяю версию Google Sheets…")
         val serverOffsetMs = ServerCompatibility.requireV3(endpoint)
         runStartedAtServerMs = System.currentTimeMillis() + serverOffsetMs
+        extraTypes = ExtraMetrics.granted(client)
         permissionDeniedTypes.clear()
         onProgress("Проверяю состояние Dashboard…")
         val plan = runCatching { fetchSyncPlan(endpoint, token, safeDays) }
@@ -152,6 +154,11 @@ class HealthSyncStreamer(
         }
         // Keep periodic work bounded. One deletion must not expand a two-day background run
         // into an unconditional 30-day rebuild.
+        // Revisit completed days once when upgrading or enabling new metrics.
+        val history = context.getSharedPreferences("metric_history", Context.MODE_PRIVATE)
+        val coverage = endpoint.hashCode().toString() + ":" + safeDays + ":" +
+            extraTypes.map { it.qualifiedName.orEmpty() }.sorted().joinToString()
+        val backfill = includeHistoricalChanges && history.getString("coverage_190", "") != coverage
         val requestedDateSet = requestedDates.toSet()
         val affectedDates = if (includeHistoricalChanges) {
             changes.affectedDates
@@ -165,6 +172,7 @@ class HealthSyncStreamer(
         }
 
         val dates = linkedSetOf<LocalDate>().apply {
+            if (backfill) addAll((0 until safeDays).map { today.minusDays(it.toLong()) })
             addAll(requestedDates)
             addAll(affectedDates)
             addAll(mappedDeletionDates)
@@ -259,7 +267,11 @@ class HealthSyncStreamer(
         }
 
         // Every day implied by the change feed was uploaded; only now advance the tokens.
-        changesTracker.commit(changes)
+        val deferred = (changes.affectedDates + deletionDates).any {
+            it >= oldestReadable && it <= today && it !in dates
+        }
+        if (!deferred) changesTracker.commit(changes)
+        if (backfill) history.edit().putString("coverage_190", coverage).apply()
 
         return SyncResult(
             days = dates.size,
@@ -576,7 +588,9 @@ val batcher = MeasurementBatcher(MAX_MEASUREMENTS_PER_REQUEST) { batch ->
             for (r in records) emit("VO2Max", r.time, null, null, r.vo2MillilitersPerMinuteKilogram, "ml/min/kg", r)
         }
         run {
-            val rawRecords = safeReadAll<SkinTemperatureRecord>(dayStart, dayEnd)
+            val rawRecords = if (client.features.getFeatureStatus(androidx.health.connect.client.HealthConnectFeatures.FEATURE_SKIN_TEMPERATURE) ==
+                androidx.health.connect.client.HealthConnectFeatures.FEATURE_STATUS_AVAILABLE)
+                safeReadAll<SkinTemperatureRecord>(dayStart, dayEnd) else emptyList()
             val records = preferBestSource(rawRecords)
             readDiagnostics.add(
                 "Температура кожи",
@@ -698,10 +712,11 @@ val batcher = MeasurementBatcher(MAX_MEASUREMENTS_PER_REQUEST) { batch ->
         }
 
         onProgress("[$date] Этап 7/8 · собираю тренировки…")
+        exportExtras(dayStart, dayEnd, ::emit)
         val rawWorkoutRecords = safeReadAll<ExerciseSessionRecord>(dayStart, dayEnd)
-        val workoutRecords = preferBestSource(rawWorkoutRecords)
+        val workoutRecords = rawWorkoutRecords
             .filter { it.startTime >= dayStart && it.startTime < dayEnd }
-            .distinctBy { "${it.startTime}|${it.endTime}|${it.exerciseType}" }
+            .distinctBy { stableRecordId(it, "workout|${it.startTime}|${it.endTime}|${it.exerciseType}") }
         readDiagnostics.add(
             "Тренировки",
             rawWorkoutRecords,
@@ -749,7 +764,7 @@ val batcher = MeasurementBatcher(MAX_MEASUREMENTS_PER_REQUEST) { batch ->
             cyclingCadenceStats = cyclingCadenceStats,
             powerStats = powerStats,
             weightKg = weightKg,
-            workoutRecords = workoutRecords,
+            workoutRecords = workoutRecords.distinctBy { Triple(it.startTime, it.endTime, it.exerciseType) },
             sources = sources,
             cumulative = cumulative
         )
@@ -793,9 +808,10 @@ val batcher = MeasurementBatcher(MAX_MEASUREMENTS_PER_REQUEST) { batch ->
             )
         }
 
+        check(raw.failedBatches == 0) { "Сводка сохранена, но часть измерений не отправлена: ${raw.lastError}" }
         return DayResult(
             workouts = workoutRecords.size,
-            measurements = batcher.totalCount,
+            measurements = raw.sentMeasurements,
             sources = sources
         )
     }
@@ -867,13 +883,12 @@ val batcher = MeasurementBatcher(MAX_MEASUREMENTS_PER_REQUEST) { batch ->
                 measurements = batch,
                 sources = sources
             )
+            check(response != null && response.optBoolean("ok", false)) { "Нет подтверждения записи измерений" }
+            val skipped = response.optInt("measurementsSkipped", 0)
+            check(skipped == 0) { "Сервер пропустил $skipped измерений. ${response.optString("warning")}" }
             state.sentBatches++
             state.sentMeasurements += batchSize
-            val skipped = response?.optInt("measurementsSkipped", 0) ?: 0
-            val note = if (skipped > 0) {
-                " · сервер не хранит подробных строк: $skipped (${response?.optString("warning").orEmpty()})"
-            } else ""
-            onProgress("[$date] ✓ Пачка #$batchNumber принята · всего отправлено ${state.sentMeasurements} измерений$note")
+            onProgress("[$date] ✓ Пачка #$batchNumber принята · всего отправлено ${state.sentMeasurements} измерений")
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Throwable) {
@@ -1719,14 +1734,41 @@ val batcher = MeasurementBatcher(MAX_MEASUREMENTS_PER_REQUEST) { batch ->
         return HealthSourceCatalog.displayName(packageName)
     }
 
-    private suspend inline fun <reified T : Record> safeReadAll(start: Instant, end: Instant): List<T> {
+    private suspend fun exportExtras(
+        dayStart: Instant, dayEnd: Instant,
+        emit: suspend (String, Instant?, Instant?, Instant?, Any?, String, Record, String) -> Unit
+    ) {
+        for (type in extraTypes) {
+            var page: String? = null
+            do {
+                val result = client.readRecords(ReadRecordsRequest(
+                    recordType = type, timeRangeFilter = TimeRangeFilter.between(dayStart, dayEnd),
+                    pageSize = HEALTH_CONNECT_PAGE_SIZE, pageToken = page
+                ))
+                for (record in result.records) {
+                    val start = ExtraMetrics.start(record) ?: continue
+                    if (start >= dayStart && start < dayEnd) ExtraMetrics.export(record, emit)
+                }
+                page = result.pageToken
+            } while (!page.isNullOrEmpty())
+        }
+
+    }
+
+    private suspend inline fun <reified T : Record> safeReadAll(start: Instant, end: Instant): List<T> =
+        readWithRetry(T::class, start, end)
+
+    private suspend fun <T : Record> readWithRetry(
+        type: kotlin.reflect.KClass<T>, start: Instant, end: Instant
+    ): List<T> {
         var lastError: Exception? = null
         repeat(HEALTH_CONNECT_READ_RETRIES) { attempt ->
             try {
-                return readAll(start, end)
+                return readPages(type, start, end, emptySet())
             } catch (error: Exception) {
+                if (error is CancellationException) throw error
                 if (HealthConnectErrorUtils.isPermissionFailure(error)) {
-                    permissionDeniedTypes += typeKey<T>()
+                    permissionDeniedTypes += (type.qualifiedName ?: type.simpleName ?: "unknown")
                     return emptyList()
                 }
                 lastError = error
@@ -1736,7 +1778,7 @@ val batcher = MeasurementBatcher(MAX_MEASUREMENTS_PER_REQUEST) { batch ->
             }
         }
         throw IllegalStateException(
-            "Health Connect: ошибка чтения ${T::class.simpleName}: ${lastError?.message ?: "неизвестная ошибка"}",
+            "Health Connect: ошибка чтения ${type.simpleName}: ${lastError?.message ?: "неизвестная ошибка"}",
             lastError
         )
     }
@@ -1838,13 +1880,17 @@ val batcher = MeasurementBatcher(MAX_MEASUREMENTS_PER_REQUEST) { batch ->
         start: Instant,
         end: Instant,
         dataOriginFilter: Set<DataOrigin> = emptySet()
+    ): List<T> = readPages(T::class, start, end, dataOriginFilter)
+
+    private suspend fun <T : Record> readPages(
+        type: kotlin.reflect.KClass<T>, start: Instant, end: Instant, dataOriginFilter: Set<DataOrigin>
     ): List<T> {
         val all = ArrayList<T>()
         var pageToken: String? = null
         do {
             val response = client.readRecords(
                 ReadRecordsRequest(
-                    recordType = T::class,
+                    recordType = type,
                     timeRangeFilter = TimeRangeFilter.between(start, end),
                     dataOriginFilter = dataOriginFilter,
                     pageSize = HEALTH_CONNECT_PAGE_SIZE,
