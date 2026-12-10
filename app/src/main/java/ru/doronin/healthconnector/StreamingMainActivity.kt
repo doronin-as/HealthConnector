@@ -172,6 +172,10 @@ class StreamingMainActivity : AppCompatActivity() {
         binding.importConfig.setOnClickListener {
             importConfigLauncher.launch(arrayOf("application/json", "text/json", "text/plain"))
         }
+        (binding.importCsv.parent as? LinearLayout)?.let { parent ->
+            csvStatus = TextView(this).apply { textSize = 14f }
+            parent.addView(csvStatus,parent.indexOfChild(binding.importCsv)+1)
+        }
         binding.importCsv.setOnClickListener {
             saveSettingsFromForm()
             importCsvLauncher.launch(arrayOf("text/csv", "text/comma-separated-values", "text/plain", "application/csv"))
@@ -290,11 +294,12 @@ class StreamingMainActivity : AppCompatActivity() {
         )
     }
 
+    private var csvStatus: TextView? = null
     private val scaleScan by lazy { ForegroundScaleScan(this) }
     private var scaleInfo: TextView? = null
     private var scaleDevices = emptyList<DashboardApi.Device>()
     private val scaleListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-        if (key == FatSecretWorker.STATUS) binding.status.text = prefs.getString(key,"")
+        if (key == FatSecretWorker.STATUS) csvStatus?.text = prefs.getString(key,"")
         if (key == S400.STATUS || key == MiScaleScanner.PREF_SCAN_STATE || key == MiScaleScanner.PREF_LAST_MEASUREMENT ||
             key == MiScaleUploadWorker.PREF_LAST_WEIGHT) renderDashboardDevices(scaleDevices)
     }
@@ -308,6 +313,7 @@ class StreamingMainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         prefs.registerOnSharedPreferenceChangeListener(scaleListener)
+        csvStatus?.text = prefs.getString(FatSecretWorker.STATUS,"")
         if (!ScaleService.reconcile(this)) scaleScan.start()
         renderDashboardDevices(scaleDevices)
         refreshBackgroundInfo()

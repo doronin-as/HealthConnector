@@ -56,7 +56,7 @@ class FatSecretWorker(c: Context, params: WorkerParameters) : CoroutineWorker(c,
     private val prefs = c.getSharedPreferences("settings",Context.MODE_PRIVATE)
 
     private fun report(message: String) {
-        prefs.edit().putString(STATUS,message).apply()
+        prefs.edit().putString(STATUS,"FatSecret · $message").apply()
         runCatching {
             val manager = applicationContext.getSystemService(NotificationManager::class.java)
             manager.createNotificationChannel(NotificationChannel(QUEUE,"Импорт FatSecret",NotificationManager.IMPORTANCE_DEFAULT))
@@ -120,6 +120,7 @@ class FatSecretWorker(c: Context, params: WorkerParameters) : CoroutineWorker(c,
             val body = connection.inputStream.bufferedReader().use { it.readText() }
             val response = runCatching { JSONObject(body) }.getOrNull() ?: throw IOException()
             if (temporaryCsvError(code,response.optString("errorCode"))) throw IOException()
+            if (response.optString("errorCode") == "WORKBOOK_FULL" && runAttemptCount < 39) throw IOException()
             return response
         } finally { connection.disconnect() }
     }

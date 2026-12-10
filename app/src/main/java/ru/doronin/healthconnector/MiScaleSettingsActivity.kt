@@ -198,6 +198,7 @@ class MiScaleSettingsActivity : AppCompatActivity() {
             setOnClickListener {
                 prefs.edit().putBoolean(MiScaleScanner.PREF_ENABLED, enabled.isChecked).apply()
                 val started = MiScaleScanner.start(this@MiScaleSettingsActivity)
+                ScaleService.reconcile(context,resetRadio = true)
                 refreshScannerDiagnostics()
                 Toast.makeText(
                     this@MiScaleSettingsActivity,
@@ -211,6 +212,7 @@ class MiScaleSettingsActivity : AppCompatActivity() {
             text = "Сбросить привязку весов"
             setOnClickListener {
                 prefs.edit().remove(MiScaleScanner.PREF_BOUND_ADDRESS).apply()
+                ScaleService.reconcile(context)
                 refreshBoundInfo()
                 Toast.makeText(this@MiScaleSettingsActivity, "Привязка сброшена. Следующее измерение привяжет весы заново.", Toast.LENGTH_LONG).show()
             }

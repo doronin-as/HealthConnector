@@ -57,6 +57,7 @@ class ScaleService : Service() {
                 NotificationChannel(CHANNEL,"Фоновая работа весов",NotificationManager.IMPORTANCE_LOW))
             startForeground(ID,notification("Проверяю Bluetooth"))
         }.isFailure) { stopSelf(); return START_NOT_STICKY }
+        if (intent?.getBooleanExtra("resetRadio",false) == true) scan.stop()
         displayed = ""
         handler.removeCallbacks(check)
         check.run()
@@ -77,11 +78,10 @@ class ScaleService : Service() {
         private fun wanted(c: Context): Boolean {
             val p = c.getSharedPreferences("settings",Context.MODE_PRIVATE)
             return p.getBoolean(MiScaleScanner.PREF_ENABLED,false) && p.getBoolean(ALWAYS,true) &&
-                (p.getBoolean(S400.ENABLED,false) || !p.getString(MiScaleScanner.PREF_BOUND_ADDRESS,"").isNullOrBlank()) &&
                 MiScaleScanner.hasPermissions(c)
         }
-        fun reconcile(c: Context, schedule: Boolean = true): Boolean {
-            val intent = Intent(c,ScaleService::class.java)
+        fun reconcile(c: Context, schedule: Boolean = true, resetRadio: Boolean = false): Boolean {
+            val intent = Intent(c,ScaleService::class.java).putExtra("resetRadio",resetRadio)
             val wm = WorkManager.getInstance(c)
             if (!wanted(c)) {
                 c.stopService(intent)

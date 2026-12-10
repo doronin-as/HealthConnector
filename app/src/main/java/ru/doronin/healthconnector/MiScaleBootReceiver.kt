@@ -12,7 +12,7 @@ class MiScaleBootReceiver : BroadcastReceiver() {
             BluetoothAdapter.ACTION_STATE_CHANGED -> {
                 if (intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR) == BluetoothAdapter.STATE_ON) {
                     MiScaleScanner.start(context)
-                    ScaleService.reconcile(context)
+                    ScaleService.reconcile(context,resetRadio = true)
                 }
             }
         }
