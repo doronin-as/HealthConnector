@@ -16,12 +16,15 @@ class ForegroundScaleScan(context: Context) : ScanCallback() {
     fun start() {
         if (scanner != null || !prefs.getBoolean(MiScaleScanner.PREF_ENABLED, false)) return
         val address = prefs.getString(MiScaleScanner.PREF_BOUND_ADDRESS, "").orEmpty()
-        if (address.isBlank()) return
+        val s400 = prefs.getBoolean(S400.ENABLED,false)
+        if (address.isBlank() && !s400) return
         if (!MiScaleScanner.hasPermissions(app)) return status("Разреши доступ к Bluetooth в настройках весов")
         runCatching {
             val ble = app.getSystemService(BluetoothManager::class.java)?.adapter?.bluetoothLeScanner
                 ?: return status("Включи Bluetooth и снова открой приложение")
-            val filters = listOf(ScanFilter.Builder().setDeviceAddress(address.uppercase()).build())
+            val filters = mutableListOf<ScanFilter>()
+            if (address.isNotBlank()) filters.add(ScanFilter.Builder().setDeviceAddress(address.uppercase()).build())
+            if (s400) filters.add(ScanFilter.Builder().setServiceData(android.os.ParcelUuid.fromString(S400.SERVICE),byteArrayOf()).build())
             val settings = ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build()
             ble.startScan(filters, settings, this)
             scanner = ble

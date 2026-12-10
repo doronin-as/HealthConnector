@@ -14,7 +14,10 @@ data class MiScaleMeasurement(
     val weightKg: Double,
     val impedanceOhm: Int?,
     val stable: Boolean,
-    val hasImpedance: Boolean
+    val hasImpedance: Boolean,
+    val model: String = "XMTZC05HM",
+    val lowOhm: Double? = null,
+    val highOhm: Double? = null
 )
 
 object MiScaleAdvertisementParser {

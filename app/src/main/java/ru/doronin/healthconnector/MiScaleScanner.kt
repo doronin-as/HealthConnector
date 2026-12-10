@@ -104,7 +104,7 @@ object MiScaleScanner {
         val scanner = adapter.bluetoothLeScanner ?: return fail("BLE-сканер недоступен")
         val serviceUuid = ParcelUuid.fromString(MiScaleAdvertisementParser.BODY_COMPOSITION_SERVICE_UUID)
 
-        val filters = listOf(
+        val filters = mutableListOf(
             ScanFilter.Builder()
                 .setServiceData(serviceUuid, byteArrayOf())
                 .build(),
@@ -116,6 +116,9 @@ object MiScaleScanner {
                 .build()
         )
 
+        if (prefs.getBoolean(S400.ENABLED,false)) {
+            filters.add(ScanFilter.Builder().setServiceData(ParcelUuid.fromString(S400.SERVICE),byteArrayOf()).build())
+        }
         return runCatching {
             runCatching { scanner.stopScan(scanPendingIntent(app)) }
             val startCode = scanner.startScan(

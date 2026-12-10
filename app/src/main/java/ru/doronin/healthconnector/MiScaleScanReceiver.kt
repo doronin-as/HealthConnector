@@ -35,6 +35,11 @@ class MiScaleScanReceiver : BroadcastReceiver() {
 
         for (result in results) {
             val address = runCatching { result.device.address }.getOrDefault("")
+            val beacon = result.scanRecord?.getServiceData(ParcelUuid.fromString(S400.SERVICE))
+            if (beacon != null && S400.matches(beacon)) {
+                if (address.isNotBlank()) S400Receiver.accept(context,address,beacon)
+                continue
+            }
             val bound = prefs.getString(MiScaleScanner.PREF_BOUND_ADDRESS, "").orEmpty()
             if (address.isBlank() || (bound.isNotBlank() && !address.equals(bound, true))) continue
             val name = result.scanRecord?.deviceName.orEmpty()

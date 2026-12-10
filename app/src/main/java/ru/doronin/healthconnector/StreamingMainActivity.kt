@@ -294,7 +294,7 @@ class StreamingMainActivity : AppCompatActivity() {
     private var scaleInfo: TextView? = null
     private var scaleDevices = emptyList<DashboardApi.Device>()
     private val scaleListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-        if (key == MiScaleScanner.PREF_SCAN_STATE || key == MiScaleScanner.PREF_LAST_MEASUREMENT ||
+        if (key == S400.STATUS || key == MiScaleScanner.PREF_SCAN_STATE || key == MiScaleScanner.PREF_LAST_MEASUREMENT ||
             key == MiScaleUploadWorker.PREF_LAST_WEIGHT) renderDashboardDevices(scaleDevices)
     }
 
@@ -486,7 +486,8 @@ class StreamingMainActivity : AppCompatActivity() {
             val last = prefs.getString(MiScaleScanner.PREF_LAST_MEASUREMENT, "").orEmpty()
             if (last.isNotBlank()) append("\nПоследнее измерение: ").append(last)
         }
-        scaleInfo?.text = lines.first()
+        if (prefs.getBoolean(S400.ENABLED,false)) lines += prefs.getString(S400.STATUS,"S400 · ожидаю измерение").orEmpty()
+        scaleInfo?.text = lines.joinToString("\n")
         lines += if (HealthConnectClient.getSdkStatus(this) == HealthConnectClient.SDK_AVAILABLE) {
             "Health Connect · доступен"
         } else {
