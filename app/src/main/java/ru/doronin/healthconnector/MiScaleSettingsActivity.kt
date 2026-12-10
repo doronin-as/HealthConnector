@@ -67,7 +67,7 @@ class MiScaleSettingsActivity : AppCompatActivity() {
             setPadding(dp(20), dp(24), dp(20), dp(32))
         }
         root.addView(TextView(this).apply {
-            text = "Xiaomi Mi Body Composition Scale 2"
+            text = "Xiaomi Scale 2 и S400"
             textSize = 22f
             setTypeface(typeface, android.graphics.Typeface.BOLD)
         })
@@ -83,6 +83,40 @@ class MiScaleSettingsActivity : AppCompatActivity() {
             isChecked = prefs.getBoolean(MiScaleScanner.PREF_ENABLED, true)
         }
         root.addView(enabled)
+        root.addView(TextView(this).apply {
+            text = "Для S400 введи Bluetooth BindKey из Xiaomi Home. После сохранения открой главный экран и встань на весы. Ручной поиск ниже нужен только для Scale 2."
+        })
+        val secret = EditText(this).apply {
+            hint = "S400 BindKey · 32 символа HEX"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            isSaveEnabled = false
+        }
+        root.addView(secret)
+        root.addView(Button(this).apply {
+            text = "Сохранить ключ S400"
+            setOnClickListener {
+                val key = secret.text.toString().trim()
+                if (!Regex("[0-9a-fA-F]{32}").matches(key)) {
+                    secret.error = "Нужны 32 символа 0–9, A–F"
+                    return@setOnClickListener
+                }
+                SecureTokenStore(context,S400.STORE).setToken(key)
+                secret.text.clear()
+                enabled.isChecked = true
+                prefs.edit().putBoolean(S400.ENABLED,true).remove(S400.ADDRESS)
+                    .remove(S400.STATUS).remove("s400_time").putBoolean(MiScaleScanner.PREF_ENABLED,true).apply()
+                MiScaleScanner.start(context)
+                Toast.makeText(context,"Ключ сохранён. Открой главный экран.",Toast.LENGTH_LONG).show()
+            }
+        })
+        root.addView(Button(this).apply {
+            text = "Отвязать S400 и удалить ключ"
+            setOnClickListener {
+                SecureTokenStore(context,S400.STORE).clear()
+                prefs.edit().remove(S400.ENABLED).remove(S400.ADDRESS).remove(S400.STATUS).apply()
+                Toast.makeText(context,"S400 отвязаны",Toast.LENGTH_SHORT).show()
+            }
+        })
 
         profileSyncInfo = TextView(this).apply {
             text = "Автоподхват профиля: проверяю Dashboard…"

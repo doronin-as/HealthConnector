@@ -14,7 +14,10 @@ data class MiScaleMeasurement(
     val weightKg: Double,
     val impedanceOhm: Int?,
     val stable: Boolean,
-    val hasImpedance: Boolean
+    val hasImpedance: Boolean,
+    val model: String = "XMTZC05HM",
+    val lowOhm: Double? = null,
+    val highOhm: Double? = null
 )
 
 object MiScaleAdvertisementParser {
@@ -28,16 +31,17 @@ object MiScaleAdvertisementParser {
         zoneId: ZoneId = ZoneId.systemDefault()
     ): MiScaleMeasurement? {
         if (payload.size < 13) return null
-        val control = u8(payload[0]) or (u8(payload[1]) shl 8)
-        val isEmpty = control and (1 shl 8) != 0
-        val stable = control and (1 shl 10) != 0
-        val hasImpedance = control and (1 shl 14) != 0
+        // Protocol diagrams number bits from the MSB of each byte.
+        val flags = u8(payload[1])
+        val isEmpty = flags and 0x80 != 0
+        val stable = flags and 0x20 != 0
+        val hasImpedance = flags and 0x02 != 0
         if (isEmpty || !stable) return null
 
         val rawWeight = u8(payload[11]) or (u8(payload[12]) shl 8)
         if (rawWeight <= 0) return null
-        val pounds = control and (1 shl 7) != 0
-        val catty = control and (1 shl 9) != 0
+        val pounds = u8(payload[0]) and 0x01 != 0
+        val catty = flags and 0x40 != 0
         val weightKg = when {
             pounds -> rawWeight / 100.0 * 0.45359237
             catty -> rawWeight / 100.0 * 0.5

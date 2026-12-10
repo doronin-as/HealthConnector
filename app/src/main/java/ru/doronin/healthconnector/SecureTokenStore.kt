@@ -15,8 +15,8 @@ import javax.crypto.spec.GCMParameterSpec
  *
  * Existing installs are migrated once from the legacy plaintext SharedPreferences key `token`.
  */
-class SecureTokenStore(context: Context) {
-    private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+class SecureTokenStore(context: Context, private val storage: String = PREFS_NAME) {
+    private val prefs = context.applicationContext.getSharedPreferences(storage, Context.MODE_PRIVATE)
     private val keyStore: KeyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
 
     @Synchronized
@@ -33,6 +33,7 @@ class SecureTokenStore(context: Context) {
                 }
         }
 
+        if (storage != PREFS_NAME) return ""
         val legacy = prefs.getString(LEGACY_TOKEN_KEY, "").orEmpty().trim()
         if (legacy.isNotBlank()) {
             setToken(legacy)

@@ -96,9 +96,10 @@ class MiScaleUploadWorker(appContext: Context, params: WorkerParameters) : Corou
                 put("measuredAt", Instant.ofEpochMilli(measurement.measuredAtEpochMs).toString())
                 put("date", Instant.ofEpochMilli(measurement.measuredAtEpochMs).atZone(ZoneId.systemDefault()).toLocalDate().toString())
                 put("deviceAddress", measurement.deviceAddress)
-                put("model", "XMTZC05HM")
+                put("model", measurement.model)
+                put("impedance250Ohm", measurement.highOhm ?: JSONObject.NULL)
                 put("weightKg", measurement.weightKg)
-                put("impedanceOhm", measurement.impedanceOhm ?: JSONObject.NULL)
+                put("impedanceOhm", measurement.lowOhm ?: measurement.impedanceOhm ?: JSONObject.NULL)
                 put("hasImpedance", measurement.hasImpedance)
                 if (metrics != null) {
                     put("bmi", metrics.bmi)
@@ -116,6 +117,7 @@ class MiScaleUploadWorker(appContext: Context, params: WorkerParameters) : Corou
                 }
             }
             val request = OneTimeWorkRequestBuilder<MiScaleUploadWorker>()
+                .setInitialDelay(if (measurement.model == "MJTZC01YM") { if (measurement.highOhm != null) 0L else 35L } else if (measurement.hasImpedance) 0L else 35L, TimeUnit.SECONDS)
                 .setInputData(workDataOf(KEY_MEASUREMENT to json.toString()))
                 .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
                 .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
@@ -141,6 +143,8 @@ class MiScaleUploadWorker(appContext: Context, params: WorkerParameters) : Corou
             val water = measurement.optDouble("waterPercent", Double.NaN)
             val details = buildString {
                 append(String.format(java.util.Locale.US, "%.2f кг", weight))
+                if (!measurement.isNull("impedanceOhm")) append(" · ${measurement.optDouble("impedanceOhm")} Ω")
+                if (!measurement.isNull("impedance250Ohm")) append(" · 250 кГц: ${measurement.optDouble("impedance250Ohm")} Ω")
                 if (!fat.isNaN()) append(String.format(java.util.Locale.US, " · жир %.1f%%", fat))
                 if (!water.isNaN()) append(String.format(java.util.Locale.US, " · вода %.1f%%", water))
             }

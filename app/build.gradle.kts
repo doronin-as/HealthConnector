@@ -10,6 +10,8 @@ val stableSigningStoreFile = System.getenv("HC_SIGNING_STORE_FILE")
 android {
     namespace = "ru.doronin.healthconnector"
     compileSdk = 36
+    // JVM OSGi metadata is duplicated by bcprov and jspecify and unused on Android.
+    packaging.resources.excludes += "META-INF/versions/9/OSGI-INF/MANIFEST.MF"
 
     signingConfigs {
         if (stableSigningStoreFile?.exists() == true) {
@@ -29,8 +31,8 @@ android {
         applicationId = "ru.doronin.healthconnector.stable"
         minSdk = 26
         targetSdk = 35
-        versionCode = 58
-        versionName = "1.9.1"
+        versionCode = 59
+        versionName = "1.9.2"
         manifestPlaceholders["appLabel"] = "Health Connector"
     }
 
@@ -38,7 +40,7 @@ android {
         getByName("debug") {
             applicationIdSuffix = if (project.hasProperty("parallelInstall")) ".transfer191" else ".test"
             versionNameSuffix = "-test"
-            manifestPlaceholders["appLabel"] = if (project.hasProperty("parallelInstall")) "HC 1.9.1 Перенос" else "HC 1.9.1 TEST"
+            manifestPlaceholders["appLabel"] = if (project.hasProperty("parallelInstall")) "HC 1.9.2 Перенос" else "HC 1.9.2 TEST"
         }
         getByName("release") {
             isDebuggable = false
@@ -60,6 +62,7 @@ android {
 }
 
 dependencies {
+    implementation("org.bouncycastle:bcprov-jdk18on:1.80")
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.appcompat:appcompat:1.7.0")
     implementation("com.google.android.material:material:1.12.0")
