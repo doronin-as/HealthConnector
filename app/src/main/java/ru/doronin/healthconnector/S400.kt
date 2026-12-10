@@ -16,6 +16,18 @@ object S400 {
         val high get() = mass == 0 && pulse == 0 && ohms > 0
     }
 
+    // Values are stored in tenths of a kg or ohm until serialization.
+    data class Reading(val time: Long, val profile: Int, val mass: Int, val low: Int, val high: Int)
+
+    fun combine(previous: Reading?, frame: Frame, now: Long): Reading? {
+        val recent = previous?.takeIf { now - it.time in 0L..60000L && it.profile == frame.profile }
+        if (frame.high) return recent?.copy(high = frame.ohms)
+        if (frame.mass !in 50..2046) return null
+        val base = recent?.takeIf { it.mass == frame.mass }
+            ?: Reading(now,frame.profile,frame.mass,0,0)
+        return if (frame.ohms > 0) base.copy(low = frame.ohms) else base
+    }
+
     fun hex(value: String) = value.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
     private fun ByteArray.u(i: Int) = this[i].toInt() and 255
     private fun ByteArray.word(i: Int) = u(i) or (u(i+1) shl 8)

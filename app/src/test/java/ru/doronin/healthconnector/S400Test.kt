@@ -17,6 +17,19 @@ class S400Test {
         assertEquals(3982,high.ohms)
     }
 
+    @Test fun combinesOnlyMatchingRecentReadings() {
+        val low = S400.decode(first,mac,key)!!
+        val high = S400.decode(last,mac,key)!!
+        val a = S400.combine(null,low,1000L)
+        val b = S400.combine(a,high,5000L)
+        assertEquals(S400.Reading(1000L,1,1062,4567,3982),b)
+        assertEquals(b,S400.combine(b,low.copy(ohms=0),6000L))
+        assertNull(S400.combine(null,high,5000L))
+        assertNull(S400.combine(a,high.copy(profile=2),5000L))
+        assertNull(S400.combine(a,high,62000L))
+        assertEquals(0,S400.combine(b,low.copy(mass=900),7000L)!!.high)
+    }
+
     @Test fun rejectsModifiedTag() {
         first[first.lastIndex] = 0
         assertTrue(runCatching { S400.decode(first,mac,key) }.isFailure)

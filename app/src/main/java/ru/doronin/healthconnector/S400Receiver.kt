@@ -15,19 +15,13 @@ object S400Receiver {
             p.edit().putString(S400.STATUS,"S400 обнаружены. Проверь Bluetooth BindKey.").apply()
             return
         } ?: return
-        val now = System.currentTimeMillis()
-        val previous = p.getLong("s400_time",0L)
-        val recent = now - previous in 0L..60000L && bound == address
-        val lastMass = p.getInt("s400_mass",0)
-        if (frame.mass == 0 && !frame.high) return
-        if (frame.high && (!recent || lastMass == 0 || p.getInt("s400_profile",-1) != frame.profile)) return
-        val mass = if (frame.high) lastMass else frame.mass
-        if (mass !in 50..2046) return
-        val same = recent && lastMass == mass && p.getInt("s400_profile",-1) == frame.profile
-        val time = if (same) previous else now
-        val low = if (!frame.high && frame.ohms > 0) frame.ohms else if (same) p.getInt("s400_low",0) else 0
-        val high = if (frame.high) frame.ohms else if (same) p.getInt("s400_high",0) else 0
-        if (same && low == p.getInt("s400_low",0) && high == p.getInt("s400_high",0)) return
+        val previous = if (bound == address) S400.Reading(
+            p.getLong("s400_time",0L), p.getInt("s400_profile",-1), p.getInt("s400_mass",0),
+            p.getInt("s400_low",0), p.getInt("s400_high",0)
+        ) else null
+        val next = S400.combine(previous,frame,System.currentTimeMillis()) ?: return
+        if (next == previous) return
+        val (time,_,mass,low,high) = next
         val kg = mass / 10.0
         val message = buildString {
             append("S400 · $kg кг")
