@@ -72,7 +72,7 @@ class HealthSyncStreamer(
     private val runId: String = java.util.UUID.randomUUID().toString()
     @Volatile private var runStartedAtServerMs: Long = 0L
     // One upload at a time: parallel days overlap Health Connect reading, not server writes.
-    private val uploadMutex = Mutex()
+    private val uploadMutex = sheetUploadMutex
     // False when the server no longer stores per-minute rows; they are then not uploaded at all.
     @Volatile private var sendHighVolumeRaw: Boolean = true
 

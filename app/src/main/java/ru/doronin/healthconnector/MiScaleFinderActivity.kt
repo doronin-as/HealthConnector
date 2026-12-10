@@ -526,6 +526,7 @@ class MiScaleFinderActivity : AppCompatActivity() {
             .apply()
         stopSearch(timeout = false, restartBackground = false)
         MiScaleScanner.start(this)
+        ScaleService.reconcile(this)
         Toast.makeText(
             this,
             "Привязано: ${device.name} · ${device.address}. Теперь встань на весы для контрольного измерения.",

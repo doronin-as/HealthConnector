@@ -31,8 +31,8 @@ android {
         applicationId = "ru.doronin.healthconnector.stable"
         minSdk = 26
         targetSdk = 35
-        versionCode = 59
-        versionName = "1.9.2"
+        versionCode = 60
+        versionName = "1.9.3"
         manifestPlaceholders["appLabel"] = "Health Connector"
     }
 
@@ -40,7 +40,7 @@ android {
         getByName("debug") {
             applicationIdSuffix = if (project.hasProperty("parallelInstall")) ".transfer191" else ".test"
             versionNameSuffix = "-test"
-            manifestPlaceholders["appLabel"] = if (project.hasProperty("parallelInstall")) "HC 1.9.2 Перенос" else "HC 1.9.2 TEST"
+            manifestPlaceholders["appLabel"] = if (project.hasProperty("parallelInstall")) "HC 1.9.3 Перенос" else "HC 1.9.3 TEST"
         }
         getByName("release") {
             isDebuggable = false

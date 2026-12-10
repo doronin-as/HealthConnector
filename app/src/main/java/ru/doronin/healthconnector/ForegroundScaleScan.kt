@@ -5,13 +5,18 @@ import android.bluetooth.BluetoothManager
 import android.bluetooth.le.*
 import android.content.Context
 
-/** Supplement the independent low-power PendingIntent scan while the dashboard is visible. */
+/** Supplement the independent low-power PendingIntent scan from the service or dashboard. */
 @SuppressLint("MissingPermission")
 class ForegroundScaleScan(context: Context) : ScanCallback() {
     private val app = context.applicationContext
     private val prefs = app.getSharedPreferences("settings", Context.MODE_PRIVATE)
     private val receiver = MiScaleScanReceiver()
     private var scanner: BluetoothLeScanner? = null
+
+    val active get() = scanner != null
+    fun available() = runCatching {
+        app.getSystemService(BluetoothManager::class.java)?.adapter?.isEnabled == true
+    }.getOrDefault(false)
 
     fun start() {
         if (scanner != null || !prefs.getBoolean(MiScaleScanner.PREF_ENABLED, false)) return

@@ -83,6 +83,14 @@ class MiScaleSettingsActivity : AppCompatActivity() {
             isChecked = prefs.getBoolean(MiScaleScanner.PREF_ENABLED, true)
         }
         root.addView(enabled)
+        root.addView(Switch(this).apply {
+            text = "Постоянный поиск весов с уведомлением (повышает расход батареи)"
+            isChecked = prefs.getBoolean(ScaleService.ALWAYS,true)
+            setOnCheckedChangeListener { _, checked ->
+                prefs.edit().putBoolean(ScaleService.ALWAYS,checked).apply()
+                ScaleService.reconcile(context)
+            }
+        })
         root.addView(TextView(this).apply {
             text = "Для S400 введи Bluetooth BindKey из Xiaomi Home. После сохранения открой главный экран и встань на весы. Ручной поиск ниже нужен только для Scale 2."
         })
@@ -106,6 +114,7 @@ class MiScaleSettingsActivity : AppCompatActivity() {
                 prefs.edit().putBoolean(S400.ENABLED,true).remove(S400.ADDRESS)
                     .remove(S400.STATUS).remove("s400_time").putBoolean(MiScaleScanner.PREF_ENABLED,true).apply()
                 MiScaleScanner.start(context)
+                ScaleService.reconcile(context)
                 Toast.makeText(context,"Ключ сохранён. Открой главный экран.",Toast.LENGTH_LONG).show()
             }
         })
@@ -114,6 +123,7 @@ class MiScaleSettingsActivity : AppCompatActivity() {
             setOnClickListener {
                 SecureTokenStore(context,S400.STORE).clear()
                 prefs.edit().remove(S400.ENABLED).remove(S400.ADDRESS).remove(S400.STATUS).apply()
+                ScaleService.reconcile(context)
                 Toast.makeText(context,"S400 отвязаны",Toast.LENGTH_SHORT).show()
             }
         })
@@ -307,6 +317,7 @@ class MiScaleSettingsActivity : AppCompatActivity() {
             MiScaleScanner.stop(this)
             false
         }
+        ScaleService.reconcile(this)
         refreshScannerDiagnostics()
         Toast.makeText(
             this,
