@@ -116,6 +116,7 @@ class MiScaleUploadWorker(appContext: Context, params: WorkerParameters) : Corou
                 }
             }
             val request = OneTimeWorkRequestBuilder<MiScaleUploadWorker>()
+                .setInitialDelay(if (measurement.hasImpedance) 0L else 35L, TimeUnit.SECONDS)
                 .setInputData(workDataOf(KEY_MEASUREMENT to json.toString()))
                 .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
                 .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)

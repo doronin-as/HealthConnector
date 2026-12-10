@@ -290,8 +290,25 @@ class StreamingMainActivity : AppCompatActivity() {
         )
     }
 
+    private val scaleScan by lazy { ForegroundScaleScan(this) }
+    private var scaleInfo: TextView? = null
+    private var scaleDevices = emptyList<DashboardApi.Device>()
+    private val scaleListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key == MiScaleScanner.PREF_SCAN_STATE || key == MiScaleScanner.PREF_LAST_MEASUREMENT ||
+            key == MiScaleUploadWorker.PREF_LAST_WEIGHT) renderDashboardDevices(scaleDevices)
+    }
+
+    override fun onPause() {
+        prefs.unregisterOnSharedPreferenceChangeListener(scaleListener)
+        scaleScan.stop()
+        super.onPause()
+    }
+
     override fun onResume() {
         super.onResume()
+        prefs.registerOnSharedPreferenceChangeListener(scaleListener)
+        scaleScan.start()
+        renderDashboardDevices(scaleDevices)
         refreshBackgroundInfo()
         refreshDashboardSnapshot(showStatus = false)
         refreshGoogleHealthStatus(showLoading = false)
@@ -460,13 +477,16 @@ class StreamingMainActivity : AppCompatActivity() {
         val lines = mutableListOf<String>()
         val scaleEnabled = prefs.getBoolean(MiScaleScanner.PREF_ENABLED, false)
         val scaleAddress = prefs.getString(MiScaleScanner.PREF_BOUND_ADDRESS, "").orEmpty()
-        val scaleWeight = prefs.getString(MiScaleUploadWorker.PREF_LAST_WEIGHT, "").orEmpty()
+        scaleDevices = remote
         lines += buildString {
             append("Xiaomi Mi Body Composition Scale 2 · XMTZC05HM")
             append(if (scaleEnabled) " · автосчитывание включено" else " · выключено")
             if (scaleAddress.isNotBlank()) append("\n  Bluetooth: ").append(scaleAddress)
-            if (scaleWeight.isNotBlank()) append(" · последний вес ").append(scaleWeight).append(" кг")
+            if (scaleEnabled) append("\n").append(prefs.getString(MiScaleScanner.PREF_SCAN_STATE, "Настрой весы"))
+            val last = prefs.getString(MiScaleScanner.PREF_LAST_MEASUREMENT, "").orEmpty()
+            if (last.isNotBlank()) append("\nПоследнее измерение: ").append(last)
         }
+        scaleInfo?.text = lines.first()
         lines += if (HealthConnectClient.getSdkStatus(this) == HealthConnectClient.SDK_AVAILABLE) {
             "Health Connect · доступен"
         } else {
@@ -979,15 +999,8 @@ class StreamingMainActivity : AppCompatActivity() {
             textSize = 18f
             setTypeface(typeface, android.graphics.Typeface.BOLD)
         })
-        val enabled = prefs.getBoolean(MiScaleScanner.PREF_ENABLED, false)
-        val address = prefs.getString(MiScaleScanner.PREF_BOUND_ADDRESS, "").orEmpty()
-        val lastWeight = prefs.getString(MiScaleUploadWorker.PREF_LAST_WEIGHT, "").orEmpty()
         content.addView(TextView(this).apply {
-            text = buildString {
-                append(if (enabled) "Автосчитывание включено" else "Автосчитывание выключено")
-                if (address.isNotBlank()) append(" · ").append(address)
-                if (lastWeight.isNotBlank()) append("\nПоследний вес: ").append(lastWeight).append(" кг")
-            }
+            scaleInfo = this
             textSize = 13f
             alpha = 0.72f
             setPadding(0, dp(6), 0, dp(10))

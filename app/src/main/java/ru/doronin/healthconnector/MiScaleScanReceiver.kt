@@ -25,11 +25,18 @@ class MiScaleScanReceiver : BroadcastReceiver() {
         }
 
         val results = intent.getParcelableArrayListExtra<ScanResult>(BluetoothLeScanner.EXTRA_LIST_SCAN_RESULT).orEmpty()
+        consume(context, results)
+    }
+
+    fun consume(context: Context, results: List<ScanResult>) {
+        val prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
         val serviceUuid = ParcelUuid.fromString(MiScaleAdvertisementParser.BODY_COMPOSITION_SERVICE_UUID)
         if (!prefs.getBoolean(MiScaleScanner.PREF_ENABLED, false)) return
 
         for (result in results) {
             val address = runCatching { result.device.address }.getOrDefault("")
+            val bound = prefs.getString(MiScaleScanner.PREF_BOUND_ADDRESS, "").orEmpty()
+            if (address.isBlank() || (bound.isNotBlank() && !address.equals(bound, true))) continue
             val name = result.scanRecord?.deviceName.orEmpty()
             prefs.edit()
                 .putLong(MiScaleScanner.PREF_LAST_PACKET_AT, System.currentTimeMillis())
@@ -52,17 +59,18 @@ class MiScaleScanReceiver : BroadcastReceiver() {
                 .putString(MiScaleScanner.PREF_SCAN_STATE, "Получен пакет весов 0x181B (${payload.size} байт)")
                 .apply()
 
-            val measurement = MiScaleAdvertisementParser.parsePayload(payload, address)
-            if (measurement == null) {
-                // Unstable intermediate readings are expected while the number on the
-                // scale is still changing. Keep the raw packet in diagnostics instead
-                // of treating it as a fatal scanner error.
-                prefs.edit().putString(
-                    MiScaleScanner.PREF_LAST_MEASUREMENT,
-                    "Пакет получен, ожидаю стабильное измерение"
-                ).apply()
-                continue
-            }
+            val parsed = MiScaleAdvertisementParser.parsePayload(payload, address) ?: continue
+            val previousId = prefs.getString("scale_pending_id", "").orEmpty()
+            val previousTime = prefs.getLong("scale_pending_time", 0L)
+            val same = previousId == parsed.id || (
+                prefs.getString("scale_pending_device", "") == parsed.deviceAddress &&
+                prefs.getString("scale_pending_weight", "") == parsed.weightKg.toString() &&
+                kotlin.math.abs(previousTime - parsed.measuredAtEpochMs) <= 30000L
+            )
+            // A scale may advance its clock between weight lock and final impedance.
+            val oldOhms = prefs.getInt("scale_pending_ohms", 0)
+            if (same && (parsed.impedanceOhm == null || parsed.impedanceOhm == oldOhms)) continue
+            val measurement = if (same) parsed.copy(id = previousId, measuredAtEpochMs = previousTime) else parsed
 
             var boundAddress = prefs.getString(MiScaleScanner.PREF_BOUND_ADDRESS, "").orEmpty()
             if (boundAddress.isBlank()) {
@@ -88,6 +96,13 @@ class MiScaleScanReceiver : BroadcastReceiver() {
             } else null
 
             MiScaleUploadWorker.enqueue(context, measurement, metrics)
+            prefs.edit()
+                .putString("scale_pending_id", measurement.id)
+                .putLong("scale_pending_time", measurement.measuredAtEpochMs)
+                .putString("scale_pending_device", measurement.deviceAddress)
+                .putString("scale_pending_weight", measurement.weightKg.toString())
+                .putInt("scale_pending_ohms", measurement.impedanceOhm ?: 0)
+                .apply()
         }
     }
 
