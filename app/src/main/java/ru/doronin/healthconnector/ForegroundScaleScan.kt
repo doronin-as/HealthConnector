@@ -5,7 +5,7 @@ import android.bluetooth.BluetoothManager
 import android.bluetooth.le.*
 import android.content.Context
 
-/** Supplement the independent low-power PendingIntent scan while the dashboard is visible. */
+/** Supplement the independent low-power PendingIntent scan from the service or dashboard. */
 @SuppressLint("MissingPermission")
 class ForegroundScaleScan(context: Context) : ScanCallback() {
     private val app = context.applicationContext
@@ -13,17 +13,23 @@ class ForegroundScaleScan(context: Context) : ScanCallback() {
     private val receiver = MiScaleScanReceiver()
     private var scanner: BluetoothLeScanner? = null
 
+    val active get() = scanner != null
+    fun available() = runCatching {
+        app.getSystemService(BluetoothManager::class.java)?.adapter?.isEnabled == true
+    }.getOrDefault(false)
+
     fun start() {
         if (scanner != null || !prefs.getBoolean(MiScaleScanner.PREF_ENABLED, false)) return
         val address = prefs.getString(MiScaleScanner.PREF_BOUND_ADDRESS, "").orEmpty()
         val s400 = prefs.getBoolean(S400.ENABLED,false)
-        if (address.isBlank() && !s400) return
         if (!MiScaleScanner.hasPermissions(app)) return status("Разреши доступ к Bluetooth в настройках весов")
         runCatching {
             val ble = app.getSystemService(BluetoothManager::class.java)?.adapter?.bluetoothLeScanner
                 ?: return status("Включи Bluetooth и снова открой приложение")
             val filters = mutableListOf<ScanFilter>()
             if (address.isNotBlank()) filters.add(ScanFilter.Builder().setDeviceAddress(address.uppercase()).build())
+            else filters.add(ScanFilter.Builder().setServiceData(
+                android.os.ParcelUuid.fromString(MiScaleAdvertisementParser.BODY_COMPOSITION_SERVICE_UUID),byteArrayOf()).build())
             if (s400) filters.add(ScanFilter.Builder().setServiceData(android.os.ParcelUuid.fromString(S400.SERVICE),byteArrayOf()).build())
             val settings = ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build()
             ble.startScan(filters, settings, this)

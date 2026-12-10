@@ -241,7 +241,7 @@ function doPost(e) {
 
   // Only authenticated phone traffic can defer new maintenance jobs. Never
   // interrupt a current write or change the user's persistent pause switch.
-  if (['healthSyncPlanV3', 'healthSyncV3', 'healthChangesV3'].includes(payload.action)) {
+  if (['healthSyncPlanV3', 'healthSyncV3', 'healthChangesV3', 'fatsecretCsv', 'bodyCompositionV1'].includes(payload.action)) {
     try { PropertiesService.getScriptProperties().setProperty('PHONE_PRIORITY_UNTIL', String(Date.now() + 120000)); }
     catch (_) { // A quota error must not prevent the actual upload.
     }
@@ -4064,6 +4064,7 @@ function archiveRawMeasurementsV4() {
   let archivedNow = 0;
   let lastError = '';
   while (Date.now() - started < RAW_ARCHIVE_BUDGET_MS_V4) {
+    if (serverJobsPausedV1_()) break;
     const lock = LockService.getScriptLock();
     if (!lock.tryLock(5000)) break;
     try {

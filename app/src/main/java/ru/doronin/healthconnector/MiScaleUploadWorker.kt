@@ -16,6 +16,7 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -42,7 +43,7 @@ class MiScaleUploadWorker(appContext: Context, params: WorkerParameters) : Corou
             put("measurement", measurement)
         }
 
-        val response = runCatching { post(safeEndpoint, payload) }.getOrElse { return@withContext Result.retry() }
+        val response = runCatching { sheetUploadMutex.withLock { post(safeEndpoint, payload) } }.getOrElse { return@withContext Result.retry() }
         if (!response.first) return@withContext if (response.second) Result.retry() else Result.failure()
 
         val id = measurement.optString("id")
@@ -51,7 +52,7 @@ class MiScaleUploadWorker(appContext: Context, params: WorkerParameters) : Corou
             .putLong(PREF_LAST_MEASUREMENT_AT, measurement.optLong("measuredAtEpochMs", System.currentTimeMillis()))
             .putString(PREF_LAST_WEIGHT, measurement.optDouble("weightKg").toString())
             .apply()
-        showSavedNotification(applicationContext, measurement)
+        runCatching { notifyMeasurement(applicationContext, measurement, true) }
         Result.success()
     }
 
@@ -72,7 +73,8 @@ class MiScaleUploadWorker(appContext: Context, params: WorkerParameters) : Corou
             }.getOrDefault("")
             if (code !in 200..299) return false to (code == 404 || code == 408 || code == 429 || code >= 500)
             val json = runCatching { JSONObject(text) }.getOrNull()
-            if (json != null && !json.optBoolean("ok", true)) {
+            if (json == null || !json.has("ok")) return false to true
+            if (!json.optBoolean("ok", false)) {
                 val busy = json.optString("errorCode") == "LOCK_BUSY"
                 false to busy
             } else true to false
@@ -127,9 +129,10 @@ class MiScaleUploadWorker(appContext: Context, params: WorkerParameters) : Corou
                 ExistingWorkPolicy.REPLACE,
                 request
             )
+            runCatching { notifyMeasurement(context,json,false) }
         }
 
-        private fun showSavedNotification(context: Context, measurement: JSONObject) {
+        private fun notifyMeasurement(context: Context, measurement: JSONObject, saved: Boolean) {
             val manager = context.getSystemService(NotificationManager::class.java)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && manager.getNotificationChannel(CHANNEL_ID) == null) {
                 manager.createNotificationChannel(
@@ -155,12 +158,14 @@ class MiScaleUploadWorker(appContext: Context, params: WorkerParameters) : Corou
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
             manager.notify(
-                NOTIFICATION_ID,
+                measurement.optString("id"), NOTIFICATION_ID,
                 NotificationCompat.Builder(context, CHANNEL_ID)
                     .setSmallIcon(R.drawable.ic_app_logo)
-                    .setContentTitle("⚖️ Измерение сохранено")
+                    .setOnlyAlertOnce(true)
+                    .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+                    .setContentTitle(if (saved) "Взвешивание сохранено в Dashboard" else "Взвешивание получено · ожидает отправки")
                     .setContentText(details)
-                    .setStyle(NotificationCompat.BigTextStyle().bigText("$details\nСохранено в Dashboard"))
+                    .setStyle(NotificationCompat.BigTextStyle().bigText(details))
                     .setAutoCancel(true)
                     .setContentIntent(pending)
                     .build()

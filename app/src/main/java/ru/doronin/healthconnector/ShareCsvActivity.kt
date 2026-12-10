@@ -67,34 +67,11 @@ class ShareCsvActivity : AppCompatActivity() {
                 require(rawCsvText.isNotBlank()) { "Отчёт пустой" }
                 require(rawCsvText.length <= 5_000_000) { "Отчёт слишком большой: максимум 5 МБ" }
 
-                val normalized = FatSecretCsvNormalizer.normalize(rawCsvText)
-                val csvText = normalized.csvText
-                val normalizedMealLabels = normalized.normalizedMealLabels
-
-                val fileName = sharedUri?.let(::queryFileName)
-                    ?: intent?.getStringExtra(Intent.EXTRA_TITLE)?.takeIf { it.isNotBlank() }
-                    ?: "fatsecret.csv"
-
-                statusView.text = if (normalizedMealLabels > 0) {
-                    "Объединяю дополнительные приёмы пищи…"
-                } else {
-                    "Отправляю в dashboard…"
-                }
-
-                val body = JSONObject().apply {
-                    put("token", token)
-                    put("action", "fatsecretCsv")
-                    put("fileName", fileName)
-                    put("csvText", csvText)
-                    put("uploadedAt", Instant.now().toString())
-                    put("sourceMimeType", intent?.type.orEmpty())
-                    put("normalizedMealLabels", normalizedMealLabels)
-                }
-                postBody(safeEndpoint, body)
-            }.onSuccess { response ->
-                val days = response?.optInt("days", 0) ?: 0
-                val meals = response?.optInt("meals", 0) ?: 0
-                val message = "Готово: дней $days, приёмов пищи $meals"
+                val fileName = sharedUri?.let(::queryFileName) ?: "fatsecret.csv"
+                val normalized = withContext(Dispatchers.Default) { FatSecretCsvNormalizer.normalize(rawCsvText) }
+                FatSecretWorker.enqueue(applicationContext,safeEndpoint,fileName,normalized.csvText)
+            }.onSuccess {
+                val message = "CSV в очереди. Можно закрыть приложение."
                 statusView.text = message
                 Toast.makeText(this@ShareCsvActivity, message, Toast.LENGTH_LONG).show()
                 statusView.postDelayed({ finish() }, 1600)
@@ -171,28 +148,6 @@ class ShareCsvActivity : AppCompatActivity() {
             addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         })
         finish()
-    }
-
-    private suspend fun postBody(endpoint: String, body: JSONObject): JSONObject? = withContext(Dispatchers.IO) {
-        val safeEndpoint = EndpointSecurity.requireHttps(endpoint)
-        val connection = URL(safeEndpoint).openConnection() as HttpURLConnection
-        connection.requestMethod = "POST"
-        connection.doOutput = true
-        connection.connectTimeout = 20_000
-        connection.readTimeout = 60_000
-        connection.setRequestProperty("Content-Type", "application/json; charset=utf-8")
-        connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
-        val code = connection.responseCode
-        val response = (if (code in 200..299) connection.inputStream else connection.errorStream)
-            ?.bufferedReader()?.use { it.readText() }.orEmpty()
-        connection.disconnect()
-        if (code !in 200..299) error("HTTP $code")
-        if (response.isBlank()) return@withContext null
-        val json = runCatching { JSONObject(response) }.getOrNull()
-        if (json?.optBoolean("ok", true) == false) {
-            error(json.optString("message", json.optString("error", "Ошибка сервера")))
-        }
-        json
     }
 
 }

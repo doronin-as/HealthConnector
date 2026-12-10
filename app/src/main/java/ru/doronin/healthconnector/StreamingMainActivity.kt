@@ -172,6 +172,10 @@ class StreamingMainActivity : AppCompatActivity() {
         binding.importConfig.setOnClickListener {
             importConfigLauncher.launch(arrayOf("application/json", "text/json", "text/plain"))
         }
+        (binding.importCsv.parent as? LinearLayout)?.let { parent ->
+            csvStatus = TextView(this).apply { textSize = 14f }
+            parent.addView(csvStatus,parent.indexOfChild(binding.importCsv)+1)
+        }
         binding.importCsv.setOnClickListener {
             saveSettingsFromForm()
             importCsvLauncher.launch(arrayOf("text/csv", "text/comma-separated-values", "text/plain", "application/csv"))
@@ -290,10 +294,12 @@ class StreamingMainActivity : AppCompatActivity() {
         )
     }
 
+    private var csvStatus: TextView? = null
     private val scaleScan by lazy { ForegroundScaleScan(this) }
     private var scaleInfo: TextView? = null
     private var scaleDevices = emptyList<DashboardApi.Device>()
     private val scaleListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key == FatSecretWorker.STATUS) csvStatus?.text = prefs.getString(key,"")
         if (key == S400.STATUS || key == MiScaleScanner.PREF_SCAN_STATE || key == MiScaleScanner.PREF_LAST_MEASUREMENT ||
             key == MiScaleUploadWorker.PREF_LAST_WEIGHT) renderDashboardDevices(scaleDevices)
     }
@@ -307,7 +313,8 @@ class StreamingMainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         prefs.registerOnSharedPreferenceChangeListener(scaleListener)
-        scaleScan.start()
+        csvStatus?.text = prefs.getString(FatSecretWorker.STATUS,"")
+        if (!ScaleService.reconcile(this)) scaleScan.start()
         renderDashboardDevices(scaleDevices)
         refreshBackgroundInfo()
         refreshDashboardSnapshot(showStatus = false)
@@ -1358,26 +1365,10 @@ class StreamingMainActivity : AppCompatActivity() {
                 require(csvText.isNotBlank()) { "CSV пустой" }
                 require(csvText.length <= 5_000_000) { "CSV слишком большой: максимум 5 МБ" }
 
-                val normalized = FatSecretCsvNormalizer.normalize(csvText)
-                binding.status.text = if (normalized.normalizedMealLabels > 0) {
-                    "Объединяю дополнительные приёмы пищи…"
-                } else {
-                    "Отправляю CSV в Google Таблицу…"
-                }
-                val body = JSONObject().apply {
-                    put("token", settings.token)
-                    put("action", "fatsecretCsv")
-                    put("fileName", fileName)
-                    put("csvText", normalized.csvText)
-                    put("uploadedAt", Instant.now().toString())
-                    put("sourceMimeType", contentResolver.getType(uri).orEmpty())
-                    put("normalizedMealLabels", normalized.normalizedMealLabels)
-                }
-                postBody(settings.endpoint, body)
-            }.onSuccess { response ->
-                val importedDays = response?.optInt("days", 0) ?: 0
-                val meals = response?.optInt("meals", 0) ?: 0
-                binding.status.text = "CSV импортирован: дней $importedDays, приёмов пищи $meals"
+                val normalized = withContext(Dispatchers.Default) { FatSecretCsvNormalizer.normalize(csvText) }
+                FatSecretWorker.enqueue(applicationContext,settings.endpoint,fileName,normalized.csvText)
+            }.onSuccess {
+                binding.status.text = "CSV в очереди. Можно закрыть приложение."
             }.onFailure {
                 binding.status.text = "Ошибка импорта CSV: ${it.message}"
             }
@@ -1392,26 +1383,6 @@ class StreamingMainActivity : AppCompatActivity() {
         } finally {
             cursor?.close()
         }
-    }
-
-    private suspend fun postBody(endpoint: String, body: JSONObject): JSONObject? = withContext(Dispatchers.IO) {
-        val safeEndpoint = EndpointSecurity.requireHttps(endpoint)
-        val connection = URL(safeEndpoint).openConnection() as HttpURLConnection
-        connection.requestMethod = "POST"
-        connection.doOutput = true
-        connection.connectTimeout = 20_000
-        connection.readTimeout = 120_000
-        connection.setRequestProperty("Content-Type", "application/json; charset=utf-8")
-        connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
-        val code = connection.responseCode
-        val response = (if (code in 200..299) connection.inputStream else connection.errorStream)
-            ?.bufferedReader()?.use { it.readText() }.orEmpty()
-        connection.disconnect()
-        if (code !in 200..299) error("HTTP $code")
-        if (response.isBlank()) return@withContext null
-        val json = runCatching { JSONObject(response) }.getOrNull()
-        if (json?.optBoolean("ok", true) == false) error(json.optString("message", response))
-        json
     }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
