@@ -14,7 +14,7 @@ const BODY_COMPOSITION_HEADERS = [
   'Id', 'Timestamp', 'Date', 'DeviceAddress', 'Model', 'WeightKg', 'ImpedanceOhm',
   'BMI', 'BodyFatPct', 'FatMassKg', 'WaterPct', 'WaterMassKg', 'MuscleMassKg',
   'MusclePct', 'LeanBodyMassKg', 'BoneMassKg', 'VisceralFat', 'ProteinPct',
-  'BmrKcal', 'SyncedAt'
+  'BmrKcal', 'SyncedAt', 'Impedance250Ohm'
 ];
 const DIARY_SHEET = 'Дневник';
 const FOOD_TRACKER_SHEET = 'Трекер_питания';
@@ -604,12 +604,15 @@ function importBodyCompositionV1_(spreadsheet, logSheet, payload) {
   assertMeasurementsWritableV1_();
   const syncedAt = new Date().toISOString();
   const sheet = ensureSheet_(spreadsheet, BODY_COMPOSITION_SHEET, BODY_COMPOSITION_HEADERS);
+  const s400 = m.model === 'MJTZC01YM';
+  const model = s400 ? 'MJTZC01YM' : 'XMTZC05HM';
+  const label = s400 ? 'Xiaomi Body Composition Scale S400' : 'Xiaomi Mi Body Composition Scale 2';
   const row = [[
     id,
     nullable_(m.measuredAt),
     date,
     sheetSafeExternalText_(m.deviceAddress || ''),
-    sheetSafeExternalText_(m.model || 'XMTZC05HM'),
+    model,
     weight,
     nullable_(m.impedanceOhm),
     nullable_(m.bmi),
@@ -624,7 +627,8 @@ function importBodyCompositionV1_(spreadsheet, logSheet, payload) {
     nullable_(m.visceralFat),
     nullable_(m.proteinPercent),
     nullable_(m.basalMetabolicRateKcal),
-    syncedAt
+    syncedAt,
+    s400 ? nullable_(m.impedance250Ohm) : null
   ]];
   upsertByKey_(sheet, row, 1);
 
@@ -633,7 +637,7 @@ function importBodyCompositionV1_(spreadsheet, logSheet, payload) {
   upsertDayObjectsPartialV3_(daysSheet, [{
     date: date,
     weightKg: weight,
-    sourcePackages: ['Xiaomi Scale XMTZC05HM']
+    sourcePackages: ['Xiaomi Scale ' + model]
   }], syncedAt, spreadsheet.getSpreadsheetTimeZone());
 
   // Also expose the raw weight in the generic measurements table.
@@ -642,12 +646,12 @@ function importBodyCompositionV1_(spreadsheet, logSheet, payload) {
     'scale-weight|' + id,
     nullable_(m.measuredAt),
     '', '', 'Weight', weight, 'kg',
-    'xiaomi.scale.xmtzc05hm', 'Xiaomi Mi Body Composition Scale 2', syncedAt
+    'xiaomi.scale.' + model.toLowerCase(), label, syncedAt
   ]], 1);
 
   logSheet.appendRow([
     new Date(), sheetSafeExternalText_(m.deviceAddress || ''), date, date, 1, 0, 'OK',
-    'Весы XMTZC05HM: ' + weight + ' кг' + (m.bodyFatPercent != null ? '; жир ' + m.bodyFatPercent + '%' : '')
+    'Весы ' + model + ': ' + weight + ' кг' + (m.bodyFatPercent != null ? '; жир ' + m.bodyFatPercent + '%' : '')
   ]);
 
   return { ok: true, id: id, date: date, weightKg: weight, message: 'Измерение весов сохранено' };
