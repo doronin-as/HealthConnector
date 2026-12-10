@@ -10,6 +10,8 @@ val stableSigningStoreFile = System.getenv("HC_SIGNING_STORE_FILE")
 android {
     namespace = "ru.doronin.healthconnector"
     compileSdk = 36
+    // JVM OSGi metadata is duplicated by bcprov and jspecify and unused on Android.
+    packaging.resources.excludes += "META-INF/versions/9/OSGI-INF/MANIFEST.MF"
 
     signingConfigs {
         if (stableSigningStoreFile?.exists() == true) {
