@@ -1,9 +1,7 @@
 package ru.doronin.healthconnector
 
-import android.content.ContentUris
 import android.content.Context
 import android.net.Uri
-import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import kotlinx.coroutines.Dispatchers
@@ -61,13 +59,13 @@ object ConfigAutoRestore {
         val candidates = buildList {
             addAll(persistedUriCandidates(app))
             addAll(appFileCandidates(app))
-            addAll(sharedFileCandidates(app))
-            addAll(mediaStoreDownloadCandidates(app))
         }.sortedByDescending { it.modifiedAt }
 
         for (candidate in candidates) {
             val raw = runCatching { candidate.readText() }.getOrNull() ?: continue
             val parsed = runCatching { parse(raw) }.getOrNull() ?: continue
+            // A file must never silently choose a new destination for health data.
+            if (parsed.token.isNullOrBlank() || parsed.endpoint != existingEndpoint) continue
             apply(app, parsed)
             return@withContext RestoreResult(
                 restored = true,
@@ -83,25 +81,39 @@ object ConfigAutoRestore {
         )
     }
 
-    suspend fun importFromUri(context: Context, uri: Uri): RestoreResult = withContext(Dispatchers.IO) {
-        val app = context.applicationContext
-        val raw = readUriText(app, uri)
-            ?: return@withContext RestoreResult(false, message = "Не удалось прочитать JSON")
-        val parsed = runCatching { parse(raw) }.getOrElse { error ->
-            return@withContext RestoreResult(
-                false,
-                source = uri.toString(),
-                message = error.message ?: "Некорректный JSON-конфиг"
-            )
+    suspend fun importFromUri(context: android.app.Activity, uri: Uri): RestoreResult =
+        withContext(Dispatchers.IO) {
+            val app = context.applicationContext
+            val raw = readUriText(app, uri)
+                ?: return@withContext RestoreResult(false, message = "Не удалось прочитать JSON")
+            val root = runCatching { JSONObject(raw) }.getOrNull()
+                ?: return@withContext RestoreResult(false, message = "Некорректный JSON")
+            val encrypted = root.optString("format") == BackupCipher.FORMAT
+            val plain = if (encrypted) {
+                val password = backupPassword(context, false)
+                    ?: return@withContext RestoreResult(false, message = "Восстановление отменено")
+                try {
+                    BackupCipher.open(root.getString("data"), password)
+                } catch (_: Exception) {
+                    return@withContext RestoreResult(false, message = "Неверный пароль или повреждённый файл. Настройки сохранены без изменений.")
+                } finally { password.fill('\u0000') }
+            } else raw
+            val parsed = runCatching { parse(plain) }.getOrNull()
+                ?: return@withContext RestoreResult(false, message = "Проверьте формат копии и HTTPS-адрес сервера")
+            val hasToken = !parsed.token.isNullOrBlank()
+            if (encrypted && !hasToken) return@withContext RestoreResult(false, message = "В защищённой копии нет ключа")
+            try {
+                apply(app, parsed)
+                val message = when {
+                    hasToken -> "Настройки и API-ключ восстановлены"
+                    SecureTokenStore(app).getToken().isNotBlank() -> "В файле нет ключа. Сохранён действующий ключ."
+                    else -> "В файле нет API-ключа. Введите его в настройках."
+                }
+                RestoreResult(true, tokenRestored = hasToken, message = message)
+            } catch (_: Exception) {
+                RestoreResult(false, message = "Не удалось сохранить настройки. Проверьте адрес и ключ.")
+            }
         }
-        apply(app, parsed)
-        RestoreResult(
-            restored = true,
-            source = uri.toString(),
-            tokenRestored = !parsed.token.isNullOrBlank(),
-            message = "Конфигурация восстановлена"
-        )
-    }
 
     internal fun parse(raw: String): ParsedConfig {
         require(raw.toByteArray(Charsets.UTF_8).size <= MAX_CONFIG_BYTES) {
@@ -126,10 +138,8 @@ object ConfigAutoRestore {
         val days = (firstInt(json, "days", "syncDays", "historyDays") ?: 7).coerceIn(1, 30)
         val backgroundSync = firstBoolean(json, "backgroundSync", "background", "autoSync") ?: true
 
-        // Legacy/user-created configuration may contain a token. Modern exports
-        // deliberately omit it; if absent, an already configured secure token is
-        // preserved instead of being cleared.
-        val token = firstString(json, "token", "apiToken", "accessToken")
+        // The decrypted payload and legacy user-created files may carry a token.
+        val token = firstString(json, "token", "apiToken", "API_TOKEN", "api_token", "secretKey", "accessToken")
             ?.trim()
             ?.takeIf { it.isNotEmpty() }
 
@@ -147,6 +157,9 @@ object ConfigAutoRestore {
         val previousEndpoint = prefs.getString("endpoint", "").orEmpty().trim()
         val endpointChanged = previousEndpoint.isNotBlank() && previousEndpoint != config.endpoint
 
+        // Never send an existing credential to a different imported endpoint.
+        val tokenStore = SecureTokenStore(context)
+        if (endpointChanged || previousEndpoint.isBlank()) tokenStore.clear()
         prefs.edit()
             .putString("endpoint", config.endpoint)
             .putInt("days", config.days)
@@ -155,11 +168,7 @@ object ConfigAutoRestore {
             .remove("token")
             .apply()
 
-        val tokenStore = SecureTokenStore(context)
-        when {
-            !config.token.isNullOrBlank() -> tokenStore.setToken(config.token)
-            endpointChanged -> tokenStore.clear()
-        }
+        if (!config.token.isNullOrBlank()) tokenStore.setToken(config.token)
         BackgroundSyncScheduler.apply(context)
     }
 
@@ -183,15 +192,6 @@ object ConfigAutoRestore {
             context.getExternalFilesDir(Environment.DIRECTORY_DOCUMENTS),
             context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
         ).distinctBy { it.absolutePath }
-        return roots.flatMap { scanReadableDirectory(it, maxDepth = 3) }
-    }
-
-    @Suppress("DEPRECATION")
-    private fun sharedFileCandidates(context: Context): List<Candidate> {
-        val roots = listOf(
-            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
-            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS)
-        )
         return roots.flatMap { scanReadableDirectory(it, maxDepth = 3) }
     }
 
@@ -228,49 +228,6 @@ object ConfigAutoRestore {
         return result
     }
 
-    private fun mediaStoreDownloadCandidates(context: Context): List<Candidate> {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return emptyList()
-        val resolver = context.contentResolver
-        val collection = MediaStore.Downloads.EXTERNAL_CONTENT_URI
-        val projection = arrayOf(
-            MediaStore.Downloads._ID,
-            MediaStore.Downloads.DISPLAY_NAME,
-            MediaStore.Downloads.DATE_MODIFIED,
-            MediaStore.Downloads.SIZE
-        )
-
-        return runCatching {
-            resolver.query(
-                collection,
-                projection,
-                "${MediaStore.Downloads.DISPLAY_NAME} LIKE ?",
-                arrayOf("%.json"),
-                "${MediaStore.Downloads.DATE_MODIFIED} DESC"
-            )?.use { cursor ->
-                val idIndex = cursor.getColumnIndexOrThrow(MediaStore.Downloads._ID)
-                val nameIndex = cursor.getColumnIndexOrThrow(MediaStore.Downloads.DISPLAY_NAME)
-                val modifiedIndex = cursor.getColumnIndexOrThrow(MediaStore.Downloads.DATE_MODIFIED)
-                val sizeIndex = cursor.getColumnIndexOrThrow(MediaStore.Downloads.SIZE)
-                buildList {
-                    while (cursor.moveToNext()) {
-                        val name = cursor.getString(nameIndex).orEmpty()
-                        if (!looksLikeJsonName(name)) continue
-                        val size = cursor.getLong(sizeIndex)
-                        if (size > MAX_CONFIG_BYTES) continue
-                        val uri = ContentUris.withAppendedId(collection, cursor.getLong(idIndex))
-                        add(
-                            Candidate(
-                                label = "Downloads/$name",
-                                modifiedAt = cursor.getLong(modifiedIndex) * 1000L,
-                                readText = { readUriText(context, uri) }
-                            )
-                        )
-                    }
-                }
-            }.orEmpty()
-        }.getOrDefault(emptyList())
-    }
-
     private fun readUriText(context: Context, uri: Uri): String? = runCatching {
         context.contentResolver.openInputStream(uri)?.use { input ->
             val output = ByteArrayOutputStream()
@@ -299,12 +256,6 @@ object ConfigAutoRestore {
             else cursor.getString(0)
         }
     }.getOrNull()
-
-    private fun looksLikeConfigName(name: String): Boolean {
-        val normalized = name.trim().lowercase()
-        return normalized == DEFAULT_FILE_NAME ||
-            (normalized.startsWith("healthconnector-config") && normalized.endsWith(".json"))
-    }
 
     private fun looksLikeJsonName(name: String): Boolean =
         name.trim().lowercase().endsWith(".json")

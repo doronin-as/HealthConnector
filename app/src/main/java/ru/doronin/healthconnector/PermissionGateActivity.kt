@@ -95,7 +95,7 @@ class PermissionGateActivity : AppCompatActivity() {
                     .apply()
                 Toast.makeText(
                     this@PermissionGateActivity,
-                    "Автопоиск JSON не нашёл доступный конфиг. Если Android скрывает Downloads, выбери JSON один раз — дальше доступ сохранится.",
+                    "Выберите JSON с настройками. Для защищённой копии потребуется пароль. Если копии нет, нажмите «Назад».",
                     Toast.LENGTH_LONG
                 ).show()
                 configPickerLauncher.launch(
